@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "SentrixAI Security Operations"
+description = "A professional zero-trust cybersecurity command center for monitoring risk, investigating threats, managing incidents, and verifying tamper-evident audit activity."
+version = "1.0.0"
+id = "artifacts/sentrixai"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 19411
+
+[services.development]
+run = "pnpm --filter @workspace/sentrixai run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/sentrixai", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/sentrixai/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "19411"
+BASE_PATH = "/"

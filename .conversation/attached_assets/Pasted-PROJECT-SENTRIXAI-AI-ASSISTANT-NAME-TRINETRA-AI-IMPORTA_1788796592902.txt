@@ -1,0 +1,1233 @@
+PROJECT: SENTRIXAI
+AI ASSISTANT NAME: TRINETRA AI
+
+IMPORTANT:
+This is an EXISTING SentrixAI project. Improve and extend the current application.
+Do NOT start over.
+Do NOT delete existing working features.
+Do NOT replace real backend/database functionality with frontend mock data.
+Do NOT create fake security functionality.
+Preserve existing API routes, database models, authentication logic, ML logic, blockchain logic, and integrations unless a change is genuinely required to fix or improve them.
+
+============================================================
+1. PROJECT IDENTITY
+============================================================
+
+Project name:
+
+SentrixAI
+
+Full title:
+
+SentrixAI: AI-Powered Zero Trust Cybersecurity Platform with Blockchain-Secured Audit Trails
+
+Purpose:
+
+SentrixAI is a real full-stack cybersecurity platform combining:
+
+- Zero Trust access control
+- continuous risk scoring
+- AI-based threat detection
+- AI threat explanation
+- incident response
+- threat intelligence
+- vulnerability scanning
+- compliance monitoring
+- digital forensics
+- blockchain-based tamper-evident audit trails
+- security analytics
+
+The application should look and behave like a modern professional cybersecurity product.
+
+============================================================
+2. AI ASSISTANT NAME
+============================================================
+
+The AI Security Assistant MUST be called:
+
+TRINETRA AI
+
+Meaning:
+Trinetra (त्रिनेत्र) means "three-eyed" and represents continuous observation, detection, and protection.
+
+Use this branding:
+
+TRINETRA AI
+SentrixAI Security Intelligence
+
+Replace EVERY visible occurrence of:
+
+SIDDHI
+SIDDHI AI
+SIDDHI AI Copilot
+
+with:
+
+TRINETRA AI
+
+Update:
+- sidebar
+- dashboard
+- AI panel
+- chat interface
+- headings
+- labels
+- messages
+- page titles
+- loading states
+- documentation/comments where appropriate
+
+Do not leave visible SIDDHI references anywhere.
+
+============================================================
+3. OVERALL VISUAL DESIGN
+============================================================
+
+The current interface is too flat and dull.
+
+Redesign it to feel:
+
+- premium
+- modern
+- intelligent
+- interactive
+- professional
+- trustworthy
+- visually engaging
+
+This is a CYBERSECURITY + AI platform.
+
+Do NOT use a generic hacker/Matrix design.
+
+DO NOT make everything dark.
+
+Use a sophisticated LIGHT / PASTEL cybersecurity theme.
+
+Primary visual direction:
+
+- soft white
+- very light lavender
+- pastel blue
+- soft indigo
+- pastel mint
+- soft peach
+- soft coral
+- soft amber
+- dark navy text
+- subtle purple accents
+
+Use dark navy mainly for navigation, headings, important text, and contrast.
+
+Use pastel colors for cards, icons, statuses, backgrounds, and visual accents.
+
+Critical security events can use coral/red.
+
+Warnings can use amber.
+
+Safe/verified states can use mint green.
+
+Zero Trust/security can use blue.
+
+Trinetra AI can use lavender/purple.
+
+Blockchain can use indigo.
+
+============================================================
+4. DESIGN QUALITY
+============================================================
+
+Make the interface visually rich without making it cluttered.
+
+Use:
+
+- rounded cards
+- subtle shadows
+- layered surfaces
+- soft gradients
+- subtle background patterns
+- clean typography
+- generous spacing
+- polished icons
+- visual hierarchy
+- smooth hover states
+- micro-interactions
+- responsive layouts
+
+Avoid:
+
+- excessive neon
+- Matrix falling code
+- skulls
+- hacker illustrations
+- excessive glow
+- huge gradients
+- excessive animation
+- clutter
+- unnecessary decorative elements
+
+The result should look closer to a premium AI/SaaS/SOC product than a college template.
+
+============================================================
+5. SPLASH / OPENING ANIMATION
+============================================================
+
+When the website opens, show a professional SentrixAI initialization screen.
+
+Display:
+
+SENTRIXAI
+
+AI-Powered Zero Trust Cybersecurity
+
+Initializing Secure Environment...
+
+✓ Zero Trust Engine
+✓ Threat Detection Engine
+✓ Blockchain Audit
+
+SYSTEM SECURED
+
+Use a polished 2–3 second animation.
+
+Possible effects:
+
+- logo appearing smoothly
+- circular security ring
+- subtle scanning animation
+- progress indicator
+- status checks appearing one by one
+- smooth transition into authentication
+
+Do NOT make it too flashy.
+
+Do NOT make users wait unnecessarily.
+
+After initialization, transition to the Login page.
+
+============================================================
+6. LOGIN PAGE
+============================================================
+
+Create a premium authentication page.
+
+Layout:
+
+LEFT:
+SentrixAI branding and security visualization.
+
+RIGHT:
+Secure Access Portal.
+
+Display:
+
+SENTRIXAI
+Secure Access Portal
+
+Email
+Password
+
+[ Sign In ]
+
+Forgot Password?
+
+Don't have an account?
+Create Account
+
+Include:
+
+- show/hide password
+- remember me
+- loading state
+- error state
+- successful login state
+- disabled button state
+
+Add a subtle feature panel:
+
+✓ Zero Trust Protection
+✓ AI Threat Detection
+✓ Blockchain Audit
+✓ Real-time Security Monitoring
+
+Use attractive buttons and smooth interactions.
+
+Do not make the login page overly dark.
+
+============================================================
+7. REGISTER PAGE
+============================================================
+
+Create a polished registration page.
+
+Fields:
+
+Full Name
+Email
+Password
+Confirm Password
+
+Optional phone number field if supported by the backend.
+
+Include password strength indicator.
+
+Show validation errors clearly.
+
+Button:
+
+Create Secure Account
+
+After successful registration:
+
+Account created → Email verification/OTP → Login.
+
+Do NOT show fake verification success.
+
+============================================================
+8. EMAIL OTP / VERIFICATION
+============================================================
+
+If email OTP/verification functionality already exists, preserve and improve it.
+
+Create a professional OTP verification interface:
+
+Verify Your Email
+
+Enter the 6-digit verification code sent to your email.
+
+[ _ _ _ _ _ _ ]
+
+Verify Email
+
+Resend Code
+Countdown timer
+
+Important:
+
+OTP must be generated and validated by the BACKEND.
+
+Never hardcode a fixed OTP.
+
+Never display the real OTP in the frontend.
+
+Never pretend an email was sent if an email provider is not configured.
+
+Use environment variables for email provider credentials.
+
+If email sending is not currently configured, clearly structure the system so it can be connected later without creating fake verification.
+
+============================================================
+9. PHONE OTP
+============================================================
+
+If phone OTP is implemented or can be securely integrated, support:
+
+Phone Number
+Send OTP
+6-digit OTP
+Verify
+
+However:
+
+DO NOT fake SMS delivery.
+
+Do NOT display the OTP in the UI.
+
+Do NOT hardcode OTP values.
+
+SMS provider credentials must be environment variables.
+
+If no SMS provider is configured, show an appropriate configuration state instead of pretending that SMS was sent.
+
+Email OTP should be prioritized before phone OTP if implementation time is limited.
+
+============================================================
+10. FORGOT PASSWORD
+============================================================
+
+Create:
+
+Forgot Password
+
+Enter email
+
+Send reset link / verification
+
+Reset password
+
+New Password
+Confirm Password
+
+Show:
+
+- validation
+- loading
+- success
+- error states
+
+Use secure backend password reset behavior.
+
+Never expose passwords or tokens in frontend logs.
+
+============================================================
+11. MAIN APPLICATION
+============================================================
+
+Keep the existing professional sidebar.
+
+Navigation:
+
+COMMAND
+
+Overview
+
+DETECTION & RESPONSE
+
+Zero Trust
+Threat Detection
+Alerts
+Incidents
+Trinetra AI
+
+INVESTIGATION
+
+Threat Intelligence
+Vulnerability Scanner
+Digital Forensics
+
+GOVERNANCE
+
+Compliance
+Blockchain Audit
+
+Improve sidebar with:
+
+- polished icons
+- pastel icon backgrounds
+- clear active state
+- subtle colored category indicators
+- hover animation
+- smooth transitions
+- notification badges where appropriate
+- clean spacing
+
+The current sidebar structure is good, so improve it rather than replacing it unnecessarily.
+
+============================================================
+12. TOP HEADER
+============================================================
+
+Create a polished top navigation/header.
+
+Include:
+
+SentrixAI / current page breadcrumb
+
+Live System Status
+
+Notifications
+
+Search
+
+Admin/User profile
+
+Profile menu:
+
+Profile
+Security Settings
+Logout
+
+Show a small status indicator:
+
+● Telemetry Live
+
+Use a subtle pulse animation.
+
+============================================================
+13. DASHBOARD OVERVIEW
+============================================================
+
+The dashboard must be the main command center.
+
+Header:
+
+Overview
+
+Current Security Posture
+
+Include a prominent:
+
+[ Simulate Attack ]
+
+button.
+
+KPI cards:
+
+1. Overall Risk
+2. Active Threats
+3. Open Incidents
+4. Compliance Score
+
+Each card should contain:
+
+- icon
+- pastel circular icon badge
+- large value
+- status
+- trend indicator
+- small sparkline
+- subtle hover effect
+
+Examples of semantic styling:
+
+Risk → blue/indigo
+Threats → coral when critical
+Incidents → amber
+Compliance → mint
+
+IMPORTANT:
+
+KPI values MUST come from real backend/database queries.
+
+Never hardcode numbers such as 24, 3, 2, etc.
+
+============================================================
+14. OVERALL RISK CARD
+============================================================
+
+Make Overall Risk the visual hero card.
+
+Include:
+
+Risk Score /100
+Risk Level
+Trend
+Last Updated
+
+Use a soft navy/indigo-to-lavender gradient or subtle layered background.
+
+Add a very subtle security glow/shape behind the card.
+
+Keep text highly readable.
+
+Do not overuse glow.
+
+============================================================
+15. INTERACTIVE CHARTS
+============================================================
+
+Improve dashboard charts.
+
+Include:
+
+Risk Trend
+Threat Severity
+Security Events
+
+Charts must use real historical data from the backend where available.
+
+Use:
+
+- tooltips
+- hover states
+- legends
+- clear labels
+- responsive sizing
+
+Do not fabricate chart data when real data is available.
+
+============================================================
+16. RECENT SECURITY EVENTS
+============================================================
+
+Create an attractive interactive event feed.
+
+Each event should show:
+
+severity
+event type
+user/device/IP where appropriate
+timestamp
+status
+action
+
+Hovering over an event should provide subtle visual feedback.
+
+Clicking an event should open a detail panel/modal where appropriate.
+
+============================================================
+17. ALERTS
+============================================================
+
+Improve the Alerts page.
+
+Show:
+
+- severity
+- alert title
+- event type
+- affected entity
+- timestamp
+- status
+- incident association
+- action
+
+Use semantic colors.
+
+Critical:
+soft coral/red
+
+Warning:
+soft amber
+
+Normal/informational:
+soft blue
+
+Resolved:
+soft mint
+
+Add filters:
+
+Severity
+Status
+Date
+Event Type
+
+Add search.
+
+============================================================
+18. INCIDENTS
+============================================================
+
+Create an interactive incident management interface.
+
+Incident states:
+
+OPEN
+INVESTIGATING
+RESOLVED
+
+Each incident should display:
+
+Incident ID
+Severity
+Source
+Affected user/device
+Created time
+Status
+AI explanation
+Recommended action
+
+Allow authorized admins to change incident status.
+
+Every important status change must be recorded in the audit trail.
+
+============================================================
+19. TRINETRA AI
+============================================================
+
+Create a distinctive AI Security Intelligence interface.
+
+Brand:
+
+TRINETRA AI
+SentrixAI Security Intelligence
+
+Visual identity:
+
+soft lavender/purple.
+
+The AI interface should feel like a real security copilot.
+
+Include:
+
+- AI avatar/icon
+- online/processing status
+- chat messages
+- typing indicator
+- timestamps
+- severity indicators
+- recommended actions
+- incident context
+- clear explanation sections
+
+Example structure:
+
+Threat Detected
+
+What happened?
+Why it is suspicious
+Risk level
+Recommended action
+
+The AI should explain security events in plain English.
+
+IMPORTANT:
+
+Do not fabricate AI responses.
+
+Use the existing backend AI integration.
+
+Keep API keys and model credentials in environment variables.
+
+Never expose secrets in React.
+
+============================================================
+20. ZERO TRUST PAGE
+============================================================
+
+Create a professional Zero Trust monitoring page.
+
+Display:
+
+User
+Device
+IP
+Location if available
+Session
+Risk Score
+Risk Level
+Access Decision
+Last Activity
+
+Show a visual risk score.
+
+Explain that access is continuously evaluated rather than trusted automatically.
+
+Include:
+
+Trusted
+Low Risk
+Medium Risk
+High Risk
+Blocked
+
+Use appropriate pastel status colors.
+
+============================================================
+21. THREAT DETECTION PAGE
+============================================================
+
+Display:
+
+Threat detection status
+ML model status
+Recent detections
+Classification
+Confidence
+Severity
+Timestamp
+
+Provide a clear explanation of whether the event was classified as normal or suspicious.
+
+Do not generate random detection results.
+
+Use the actual ML backend.
+
+============================================================
+22. THREAT INTELLIGENCE
+============================================================
+
+Keep the existing AbuseIPDB integration if configured.
+
+Display:
+
+IP address
+Threat status
+Confidence/reputation where available
+Source
+Last checked
+
+If API configuration is missing, use the existing safe demo fallback only where necessary.
+
+Clearly identify demo/fallback information.
+
+Never claim external threat intelligence was retrieved when it was not.
+
+============================================================
+23. VULNERABILITY SCANNER
+============================================================
+
+Create an attractive scanner interface.
+
+Input:
+
+Software Name
+Version
+
+Button:
+
+Scan for Vulnerabilities
+
+Display:
+
+CVE ID
+Severity
+Description
+Affected Version
+Source
+
+Use the NVD API when configured/available.
+
+Show loading state:
+
+Scanning vulnerability database...
+
+If external API is unavailable, use the existing bundled fallback and clearly distinguish fallback/demo results.
+
+============================================================
+24. COMPLIANCE
+============================================================
+
+Create a professional compliance page.
+
+Controls such as:
+
+MFA enabled
+Passwords securely hashed
+Audit logging enabled
+Session protection
+Access control
+Security monitoring
+
+Each control should have:
+
+- status
+- toggle/check
+- description
+- last updated
+
+Show:
+
+Compliance Score %
+
+Use a visual progress indicator.
+
+The score must be calculated from actual stored control states.
+
+============================================================
+25. DIGITAL FORENSICS
+============================================================
+
+Create a searchable forensic event table.
+
+Filters:
+
+User
+IP
+Device
+Event Type
+Severity
+Date/Time
+
+Allow viewing event details.
+
+Display:
+
+Timestamp
+Event
+Source
+User
+IP
+Device
+Severity
+
+Use pagination if necessary.
+
+============================================================
+26. BLOCKCHAIN AUDIT
+============================================================
+
+Create a visually impressive Blockchain Audit page.
+
+Show:
+
+Blockchain Status
+
+✓ Integrity Verified
+
+OR
+
+⚠ Integrity Check Failed
+
+Display:
+
+Block ID
+Timestamp
+Event Type
+Previous Hash
+Current Hash
+
+Button:
+
+[ Verify Integrity ]
+
+The button should call the REAL backend verification endpoint.
+
+Do not simply change the UI to "Verified" without checking the blockchain.
+
+Use a clean chain visualization showing:
+
+Block → Block → Block → Block
+
+Use subtle indigo/purple styling.
+
+============================================================
+27. SIMULATE ATTACK
+============================================================
+
+The existing "Simulate Attack" button must remain an ADMIN-ONLY action.
+
+Make it highly interactive.
+
+Button:
+
+⚡ Simulate Attack
+
+On click:
+
+Show confirmation if appropriate.
+
+Then display:
+
+Initializing attack simulation...
+↓
+Evaluating Zero Trust...
+↓
+Threat detection...
+↓
+Generating alert...
+↓
+Creating incident...
+↓
+Trinetra AI analyzing...
+↓
+Blocking malicious actor...
+↓
+Writing blockchain audit...
+↓
+Verifying integrity...
+
+The UI must reflect REAL backend progress/results.
+
+The frontend must NOT simply animate fake progress.
+
+The actual backend pipeline must perform:
+
+1. suspicious login/event
+2. Zero Trust risk calculation
+3. ML threat classification
+4. alert creation
+5. incident creation
+6. Trinetra AI explanation
+7. user/IP blocking
+8. blockchain audit entry
+9. integrity verification
+
+Then update the dashboard using actual database results.
+
+============================================================
+28. BUTTON DESIGN
+============================================================
+
+Make all buttons visually attractive.
+
+Primary buttons:
+
+- subtle gradient
+- rounded corners
+- shadow
+- hover elevation
+- smooth transition
+- pressed state
+
+Secondary buttons:
+
+- outlined/light pastel style
+- hover background
+
+Danger buttons:
+
+- soft coral/red
+- confirmation before destructive actions
+
+Examples:
+
+Sign In
+Create Account
+Simulate Attack
+Block User
+Resolve Incident
+Run Scan
+Verify Integrity
+Send Message
+Save Changes
+
+All buttons must have:
+
+normal
+hover
+active
+disabled
+loading
+success
+error
+
+states where appropriate.
+
+============================================================
+29. MICRO-INTERACTIONS
+============================================================
+
+Add subtle professional interactions:
+
+- card hover lift
+- button hover
+- sidebar active transition
+- tooltip
+- dropdown animation
+- modal transition
+- loading skeletons
+- toast notifications
+- progress indicators
+- chart hover
+- table row hover
+
+Keep animations smooth and subtle.
+
+Do NOT animate everything.
+
+============================================================
+30. LOADING STATES
+============================================================
+
+Never leave the user staring at a blank screen.
+
+Use:
+
+- skeleton loaders
+- spinners where appropriate
+- progress indicators
+- "Analyzing..."
+- "Scanning..."
+- "Verifying..."
+- "Loading..."
+
+Examples:
+
+Trinetra AI:
+"Analyzing security event..."
+
+Blockchain:
+"Verifying audit chain..."
+
+Vulnerability Scanner:
+"Checking CVE database..."
+
+============================================================
+31. TOAST NOTIFICATIONS
+============================================================
+
+Add professional toast notifications for important actions.
+
+Examples:
+
+✓ Login successful
+✓ Incident updated
+✓ User blocked
+✓ Blockchain integrity verified
+✓ Vulnerability scan completed
+
+Errors:
+
+⚠ Unable to connect to server
+⚠ Verification failed
+⚠ Authentication failed
+
+Do not expose sensitive backend information in error messages.
+
+============================================================
+32. SECURITY REQUIREMENTS
+============================================================
+
+Maintain secure implementation.
+
+Never:
+
+- expose passwords
+- expose API keys
+- expose database credentials
+- expose JWT secrets
+- expose Hugging Face tokens
+- expose MongoDB connection strings
+- store passwords as plaintext
+- place secrets in React environment variables that are bundled to users
+- hardcode authentication credentials
+- fake authentication success
+- fake OTP verification
+- fake blockchain verification
+- fake ML accuracy
+
+Use environment variables for secrets.
+
+Validate all backend inputs.
+
+Protect admin-only endpoints.
+
+Use secure password hashing.
+
+Use proper session/JWT handling.
+
+============================================================
+33. DATABASE / BACKEND
+============================================================
+
+DO NOT replace the existing database implementation.
+
+The application should continue using the existing PostgreSQL and MongoDB architecture where already implemented.
+
+Dashboard numbers must be retrieved from actual database queries.
+
+Security events must be persisted.
+
+Incidents must be persisted.
+
+Risk scores must be persisted.
+
+Audit records must be persisted.
+
+Do not use hardcoded dashboard numbers as final functionality.
+
+============================================================
+34. RESPONSIVE DESIGN
+============================================================
+
+Make the website responsive for:
+
+- desktop
+- laptop
+- tablet
+- smaller screens
+
+On smaller screens:
+
+- sidebar should collapse
+- cards should stack properly
+- tables should remain usable
+- buttons should remain accessible
+- charts should resize
+- AI panel should remain readable
+
+============================================================
+35. ACCESSIBILITY
+============================================================
+
+Maintain:
+
+- readable contrast
+- keyboard accessibility
+- visible focus states
+- accessible buttons
+- accessible form labels
+- useful error messages
+
+Do not rely only on color to communicate severity.
+
+============================================================
+36. CODE QUALITY
+============================================================
+
+Use reusable React components.
+
+Keep components modular.
+
+Avoid duplicate code.
+
+Keep frontend and backend responsibilities separate.
+
+Use clear naming.
+
+Keep security-sensitive logic on the backend.
+
+Do not place security decisions only in the frontend.
+
+============================================================
+37. FINAL TESTING
+============================================================
+
+After implementing the changes:
+
+1. Start the application.
+2. Check frontend build.
+3. Check TypeScript errors.
+4. Check backend startup.
+5. Check database connection.
+6. Check login.
+7. Check registration.
+8. Check protected routes.
+9. Check logout.
+10. Check dashboard loading.
+11. Check sidebar navigation.
+12. Check Zero Trust page.
+13. Check Threat Detection page.
+14. Check Alerts.
+15. Check Incidents.
+16. Check Trinetra AI.
+17. Check Threat Intelligence.
+18. Check Vulnerability Scanner.
+19. Check Compliance.
+20. Check Digital Forensics.
+21. Check Blockchain Audit.
+22. Check Verify Integrity.
+23. Check Simulate Attack.
+24. Check responsive layout.
+25. Fix all build/runtime errors.
+
+IMPORTANT:
+
+Do not claim that an integration works unless it has actually been tested.
+
+If an external service such as email OTP, SMS OTP, MongoDB Atlas, Hugging Face, AbuseIPDB, or NVD requires credentials that are not configured, keep the implementation secure and clearly identify what configuration is required.
+
+============================================================
+FINAL GOAL
+============================================================
+
+The final SentrixAI website should feel like:
+
+A premium AI-powered cybersecurity command center.
+
+It should combine:
+
+Modern pastel/light UI
++
+Interactive dashboard
++
+Real authentication
++
+Email verification/OTP where configured
++
+Zero Trust
++
+ML threat detection
++
+Alerts
++
+Incident response
++
+TRINETRA AI
++
+Threat Intelligence
++
+Vulnerability Scanner
++
+Compliance
++
+Digital Forensics
++
+Blockchain Audit
++
+Real-time security workflow
+
+The website should be impressive visually, but functionality and security must remain the priority.
+
+Do not sacrifice real backend functionality just to make the interface look attractive.

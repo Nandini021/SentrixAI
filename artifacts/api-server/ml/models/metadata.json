@@ -1,0 +1,41 @@
+{
+  "model_name": "RandomForestClassifier",
+  "model_version": "sentrixai-stage5-rf-1",
+  "training_timestamp": "2026-09-08T01:08:58.916881+00:00",
+  "dataset_identifier": "SYNTHETIC_CICIDS_LIKE_DEVELOPMENT_DATASET_v1",
+  "dataset_path": "ml/data/synthetic_cicids_like.csv",
+  "dataset_rows": 1600,
+  "feature_names": [
+    "flow_duration_ms",
+    "total_fwd_packets",
+    "total_bwd_packets",
+    "flow_bytes_per_second",
+    "flow_packets_per_second",
+    "fwd_packet_length_mean",
+    "bwd_packet_length_mean",
+    "syn_flag_count",
+    "ack_flag_count",
+    "destination_port",
+    "failed_logins",
+    "unique_destination_ips"
+  ],
+  "metrics": {
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "confusion_matrix": [
+      [
+        194,
+        0
+      ],
+      [
+        0,
+        126
+      ]
+    ],
+    "test_rows": 320,
+    "mean_attack_probability": 0.394395
+  },
+  "data_notice": "Metrics are from synthetic development data and are not benchmark results."
+}

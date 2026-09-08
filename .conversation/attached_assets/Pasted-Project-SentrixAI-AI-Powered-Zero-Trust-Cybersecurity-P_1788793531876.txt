@@ -1,0 +1,51 @@
+Project: SentrixAI — AI-Powered Zero Trust Cybersecurity Platform with Blockchain-Secured Audit Trails
+
+PURPOSE
+SentrixAI is a working cybersecurity platform (not a static mockup) that combines Zero Trust access scoring, AI-based threat detection and explanation, an incident response workflow, and a custom blockchain-based tamper-evident audit trail. Build this as a real full-stack application with a working backend and real database persistence — dashboard numbers must come from actual database queries, never hardcoded placeholder values.
+
+TECH STACK
+- Backend: Python + FastAPI
+- Frontend: React + Tailwind CSS
+- SQL database: Replit's built-in PostgreSQL database — for users, devices, sessions, incidents, policies, compliance controls
+- NoSQL database: MongoDB Atlas free tier (connect via connection string) — for raw logs, AI explanation text, and blockchain audit records
+- ML: scikit-learn (RandomForest or XGBoost) — keep the model lightweight so it trains quickly on limited compute
+- AI Copilot ("SIDDHI"): call Hugging Face's free Inference API (no local model, since this runs in the cloud) to generate plain-English explanations of flagged events
+- Blockchain: a custom Python module — no external blockchain network, no crypto wallet needed
+
+DESIGN DIRECTION
+Modern, professional Security Operations Center style — NOT a dark hacker/Matrix theme. Use:
+- Soft white / very light lavender backgrounds
+- Soft purple for AI features (SIDDHI)
+- Soft blue for Zero Trust / security elements
+- Mint green for safe/verified states
+- Soft amber for warnings
+- Soft coral/red only for critical alerts
+- Dark navy for text and headers
+Clean cards, rounded corners, subtle shadows, professional typography, generous spacing, responsive layout. Avoid neon colors, glowing effects, skull/hacker graphics, and excessive animation.
+
+PAGES & STRUCTURE
+1. Splash screen: "SENTRIXAI — AI-Powered Zero Trust Cybersecurity", a brief 2-3 second initialization animation ("Threat Detection Engine ✓ / Zero Trust Engine ✓ / Blockchain Audit ✓ / SYSTEM SECURED"), then transitions to login.
+2. Login / Register page: email + password, hashed passwords, real session/JWT-based auth.
+3. Main dashboard with a sidebar: Overview, Zero Trust, Threat Detection, Alerts, Incidents, SIDDHI AI Copilot, Threat Intelligence, Vulnerability Scanner, Compliance, Digital Forensics, Blockchain Audit.
+
+CORE FUNCTIONALITY — IMPLEMENT FOR REAL, DO NOT MOCK OR HARDCODE
+1. Zero Trust engine: on every login/action, compute a real risk score (0-100) by comparing the current device fingerprint, IP, and time-of-day against that user's stored history. Store the score. Automatically flag or block sessions above a configurable threshold.
+2. ML threat detector: train a lightweight scikit-learn model on a small bundled/sample intrusion-detection dataset (or generate synthetic training data resembling CICIDS2017-style features if no dataset is bundled) to classify simulated events as normal or suspicious. Use this real model output to drive alerts — not a random or hardcoded score.
+3. AI Copilot (SIDDHI): when an event is flagged, call the Hugging Face Inference API with the event details and generate a real plain-English explanation and recommended action. Display this in the AI Copilot panel and attach it to the related alert/incident.
+4. Blockchain Audit module: implement a genuine SHA-256 hash-chain in Python. Every meaningful event (login, alert raised, block action, incident status change, compliance check) becomes a block containing the event data, a timestamp, the hash of the previous block, and its own hash. Build a real "Verify Integrity" function/endpoint that recomputes the chain and reports whether any block has been tampered with.
+5. Threat Intelligence: check event IPs against AbuseIPDB's free tier if an API key is configured; otherwise fall back to a small bundled list of known-bad sample IPs so the feature still works without a key.
+6. Vulnerability Scanner: accept a list of software name + version, check against the public NVD CVE API; fall back to a small bundled sample CVE dataset if the API is unreachable. Show results color-coded by severity.
+7. Compliance Checklist: a stored list of security controls (e.g. "MFA enabled", "passwords encrypted", "audit logging on") with toggles, auto-calculating a compliance percentage.
+8. Incident Response: alerts can be converted into tickets with status open → investigating → resolved, each showing the AI's explanation.
+9. Digital Forensics: a searchable/filterable table over stored logs by user, time range, and event type.
+10. Demo data seeding: a script or admin-only "Seed Demo Data" button that uses the Faker library to generate realistic fake users, devices, and login history.
+11. "Simulate Attack" button (admin-only): triggers one complete real pipeline run end-to-end — creates a suspicious login event → Zero Trust flags a high risk score → ML model confirms it's suspicious → an alert is generated → an incident is created → SIDDHI AI explains it → the user/IP is auto-blocked → the event is written to the blockchain → integrity verification shows a green checkmark. This should all be visible updating live on the dashboard, not simulated in the frontend alone — each step must be a real backend action with a real database write.
+
+DASHBOARD OVERVIEW PAGE
+KPI cards: Overall Risk Score, Active Threats, Open Incidents, Compliance Score (color-coded: green/amber/red based on real values). Below: a Risk Trend line chart and a Threat Severity bar chart built from real historical data, a Live/Recent Alerts feed with severity icons, an AI Copilot preview panel, and a Blockchain status panel showing "Verified ✓" or a tamper warning based on the real verify-integrity check.
+
+CODE QUALITY REQUIREMENTS
+- Keep the code modular and clearly commented — a student must be able to read and explain every function in a viva/demo.
+- Clearly separate configuration (API keys, thresholds) so they're easy to find and adjust.
+- Handle missing API keys gracefully (fall back to bundled sample data as described above) so the app still runs fully offline/demo-ready if external APIs are unavailable.
+- Ensure the project runs successfully in Replit without build errors, and confirm the PostgreSQL and MongoDB Atlas connections both work before finishing.

@@ -1,0 +1,1 @@
+- [SentrixAI security stack](sentrixai-security-stack.md) — keep security decisions server-authoritative and label unavailable integrations instead of fabricating data.
