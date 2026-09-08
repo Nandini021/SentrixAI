@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { asc, count, desc, eq } from "drizzle-orm";
+import { asc, count, desc, eq, max } from "drizzle-orm";
 import { db, auditBlocksTable, riskEvaluationsTable, securityAlertsTable, securityIncidentsTable } from "@workspace/db";
 import {
   GetDashboardSummaryResponse,
@@ -14,21 +14,23 @@ import {
   UpdateIncidentStatusParams,
   UpdateIncidentStatusResponse,
 } from "@workspace/api-zod";
-import { requireAuth } from "../lib/auth";
-import { getAuditChain } from "../lib/audit";
+import { requireAuth, requireAdmin } from "../lib/auth";
+import { appendAuditBlock, getAuditChain } from "../lib/audit";
 
 const router: IRouter = Router();
 router.use(requireAuth);
 
 router.get("/workspace/summary", async (_request, response): Promise<void> => {
-  const [alertCounts, incidentCounts] = await Promise.all([
+  const [alertCounts, incidentCounts, latestRisk] = await Promise.all([
     db.select({ value: count() }).from(securityAlertsTable).where(eq(securityAlertsTable.status, "New")),
     db.select({ value: count() }).from(securityIncidentsTable).where(eq(securityIncidentsTable.status, "Open")),
+    db.select({ value: max(riskEvaluationsTable.riskScore) }).from(riskEvaluationsTable),
   ]);
+  const overallRisk = Math.min(100, Number(latestRisk[0]?.value ?? 0));
   response.json(
     GetDashboardSummaryResponse.parse({
-      overallRisk: alertCounts[0]?.value ? Math.min(100, Number(alertCounts[0].value) * 8) : 0,
-      trustScore: alertCounts[0]?.value ? 100 - Math.min(100, Number(alertCounts[0].value) * 8) : 100,
+      overallRisk,
+      trustScore: 100 - overallRisk,
       activeAlerts: Number(alertCounts[0]?.value ?? 0),
       openIncidents: Number(incidentCounts[0]?.value ?? 0),
       lastPolicyEvaluation: new Date().toISOString(),
@@ -71,7 +73,7 @@ router.get("/workspace/risk-evaluations", async (_request, response): Promise<vo
   );
 });
 
-router.patch("/workspace/alerts/:id", async (request, response): Promise<void> => {
+router.patch("/workspace/alerts/:id", requireAdmin, async (request, response): Promise<void> => {
   const params = UpdateAlertStatusParams.safeParse(request.params);
   const body = UpdateAlertStatusBody.safeParse(request.body);
   if (!params.success || !body.success) {
@@ -87,6 +89,11 @@ router.patch("/workspace/alerts/:id", async (request, response): Promise<void> =
     response.status(404).json({ error: "Alert not found." });
     return;
   }
+  await appendAuditBlock({
+    eventType: "ALERT_STATUS_UPDATED",
+    actorUserId: response.locals.user?.id,
+    eventData: { alertId: updated.id, status: updated.status },
+  });
   response.json(UpdateAlertStatusResponse.parse(updated));
 });
 
@@ -103,7 +110,7 @@ router.get("/workspace/incidents", async (_request, response): Promise<void> => 
   }))));
 });
 
-router.patch("/workspace/incidents/:id", async (request, response): Promise<void> => {
+router.patch("/workspace/incidents/:id", requireAdmin, async (request, response): Promise<void> => {
   const params = UpdateIncidentStatusParams.safeParse(request.params);
   const body = UpdateIncidentStatusBody.safeParse(request.body);
   if (!params.success || !body.success) {
@@ -119,6 +126,11 @@ router.patch("/workspace/incidents/:id", async (request, response): Promise<void
     response.status(404).json({ error: "Incident not found." });
     return;
   }
+  await appendAuditBlock({
+    eventType: "INCIDENT_STATUS_UPDATED",
+    actorUserId: response.locals.user?.id,
+    eventData: { incidentId: updated.id, status: updated.status },
+  });
   response.json(UpdateIncidentStatusResponse.parse(updated));
 });
 

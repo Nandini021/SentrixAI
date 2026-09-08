@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { Router, type IRouter } from "express";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, lte } from "drizzle-orm";
 import { z } from "zod";
 import { complianceControlsTable, db, securityAlertsTable, riskEvaluationsTable } from "@workspace/db";
 import { requireAdmin } from "../lib/auth";
@@ -158,6 +158,23 @@ router.patch("/admin/compliance/:controlId", async (request, response): Promise<
 
 router.get("/admin/forensics", async (request, response): Promise<void> => {
   const limit = Math.min(200, Math.max(1, Number(request.query.limit) || 100));
+  const filters = [];
+  const userId = typeof request.query.userId === "string" ? Number(request.query.userId) : NaN;
+  const ip = typeof request.query.ip === "string" ? request.query.ip.trim() : "";
+  const device = typeof request.query.device === "string" ? request.query.device.trim() : "";
+  const riskLevel = typeof request.query.riskLevel === "string" ? request.query.riskLevel.trim().toUpperCase() : "";
+  const minRisk = typeof request.query.minRisk === "string" ? Number(request.query.minRisk) : NaN;
+  const maxRisk = typeof request.query.maxRisk === "string" ? Number(request.query.maxRisk) : NaN;
+  const from = typeof request.query.from === "string" ? new Date(request.query.from) : null;
+  const to = typeof request.query.to === "string" ? new Date(request.query.to) : null;
+  if (Number.isInteger(userId) && userId > 0) filters.push(eq(riskEvaluationsTable.userId, userId));
+  if (ip) filters.push(eq(riskEvaluationsTable.ipAddress, ip));
+  if (device) filters.push(ilike(riskEvaluationsTable.deviceIdentifier, `%${device}%`));
+  if (riskLevel) filters.push(eq(riskEvaluationsTable.riskLevel, riskLevel as "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"));
+  if (Number.isFinite(minRisk)) filters.push(gte(riskEvaluationsTable.riskScore, Math.max(0, Math.min(100, minRisk))));
+  if (Number.isFinite(maxRisk)) filters.push(lte(riskEvaluationsTable.riskScore, Math.max(0, Math.min(100, maxRisk))));
+  if (from && !Number.isNaN(from.getTime())) filters.push(gte(riskEvaluationsTable.createdAt, from));
+  if (to && !Number.isNaN(to.getTime())) filters.push(lte(riskEvaluationsTable.createdAt, to));
   const rows = await db.select({
     id: riskEvaluationsTable.id,
     timestamp: riskEvaluationsTable.createdAt,
@@ -168,7 +185,7 @@ router.get("/admin/forensics", async (request, response): Promise<void> => {
     riskLevel: riskEvaluationsTable.riskLevel,
     accessDecision: riskEvaluationsTable.accessDecision,
     riskFactors: riskEvaluationsTable.riskFactors,
-  }).from(riskEvaluationsTable).orderBy(desc(riskEvaluationsTable.createdAt)).limit(limit);
+  }).from(riskEvaluationsTable).where(filters.length ? and(...filters) : undefined).orderBy(desc(riskEvaluationsTable.createdAt)).limit(limit);
   response.json(rows.map((row) => ({ ...row, eventType: "RISK_EVALUATION", mlResult: null, alertReference: null, incidentReference: null, auditReference: null })));
 });
 

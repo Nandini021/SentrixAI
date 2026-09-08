@@ -22,10 +22,9 @@ declare global {
 }
 
 export function emailProviderConfigured(): boolean {
-  return Boolean(
-    (process.env.EMAIL_PROVIDER_API_KEY || process.env.RESEND_API_KEY || process.env.SENDGRID_API_KEY) &&
-      process.env.EMAIL_FROM,
-  );
+  // Account verification/reset tokens are persisted, but no mail transport is implemented.
+  // Reporting provider readiness here would claim delivery that the server cannot perform.
+  return false;
 }
 
 export function hashToken(token: string): string {

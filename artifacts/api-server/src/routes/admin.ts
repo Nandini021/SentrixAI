@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { desc, eq } from "drizzle-orm";
 import { db, securityAlertsTable, securityBlocksTable, securityIncidentsTable } from "@workspace/db";
@@ -177,7 +178,7 @@ router.post("/admin/users/:id/block", requireAdmin, async (request, response): P
 
 router.post("/admin/ips/block", requireAdmin, async (request, response): Promise<void> => {
   const parsed = reasonSchema.extend({ ipAddress: z.string().trim().min(3).max(120) }).safeParse(request.body);
-  if (!parsed.success || !response.locals.user) {
+  if (!parsed.success || !response.locals.user || isIP(parsed.data.ipAddress) === 0) {
     response.status(400).json({ error: "Provide a valid IP address and reason." });
     return;
   }
