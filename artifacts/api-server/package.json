@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "export NODE_ENV=development && pnpm run build && pnpm run start",
+    "dev": "cross-env NODE_ENV=development pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
-    "test:authorization": "NODE_ENV=development node --import tsx --test src/routes/authorization.test.ts",
+    "test:authorization": "cross-env NODE_ENV=development node --import tsx --test src/routes/authorization.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
@@ -15,8 +15,11 @@
     "@workspace/db": "workspace:*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
-    "drizzle-orm": "catalog:",
+    "dotenv": "^18.0.1",
     "express": "^5.2.1",
+    "geoip-lite": "^1.4.7",
+    "mongoose": "^8.0.0",
+    "nodemailer": "^10.0.12",
     "pino": "^9.14.0",
     "pino-http": "^10.5.0",
     "zod": "catalog:"
@@ -25,7 +28,10 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/geoip-lite": "^1.4.4",
     "@types/node": "catalog:",
+    "@types/nodemailer": "^8.0.2",
+    "cross-env": "^10.1.0",
     "esbuild": "0.27.3",
     "esbuild-plugin-pino": "^2.3.3",
     "pino-pretty": "^13.1.3",

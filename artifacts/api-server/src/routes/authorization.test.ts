@@ -1,18 +1,19 @@
+import "dotenv/config";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
-import { eq, or } from "drizzle-orm";
 import app from "../app.js";
 import {
-  auditBlocksTable,
-  db,
-  loginAuditEventsTable,
-  pool,
-  riskEvaluationsTable,
-  usersTable,
+  AuditBlockModel,
+  LoginAuditEventModel,
+  RiskEvaluationModel,
+  SessionModel,
+  UserModel,
+  connectDb,
+  disconnectDb,
 } from "@workspace/db";
 
 type ApiResponse = {
@@ -22,7 +23,7 @@ type ApiResponse = {
   };
 };
 
-type HttpMethod = "GET" | "PATCH" | "POST";
+type HttpMethod = "DELETE" | "GET" | "PATCH" | "POST";
 
 const adminRoutes: Array<{ method: HttpMethod; path: string; body?: unknown }> = [
   { method: "POST", path: "/admin/simulate-attack" },
@@ -80,7 +81,11 @@ async function request(
 
 before(async () => {
   assert.notEqual(process.env.NODE_ENV, "production", "authorization tests must never run against production");
-  assert.ok(process.env.DATABASE_URL, "authorization tests require the development DATABASE_URL");
+  assert.ok(process.env.MONGODB_URI, "authorization tests require the development MONGODB_URI");
+
+  // The app module does not open the MongoDB connection itself (that happens in
+  // index.ts before listen). Tests import app directly, so open it here.
+  await connectDb();
 
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -90,19 +95,19 @@ before(async () => {
 
 after(async () => {
   if (userId !== undefined) {
-    await db.delete(riskEvaluationsTable).where(eq(riskEvaluationsTable.userId, userId));
-    await db.delete(loginAuditEventsTable).where(eq(loginAuditEventsTable.userId, userId));
-    await db.delete(auditBlocksTable).where(
-      or(eq(auditBlocksTable.actorUserId, userId), eq(auditBlocksTable.createdByUserId, userId)),
-    );
-    await db.delete(usersTable).where(eq(usersTable.id, userId));
+    await RiskEvaluationModel.deleteMany({ userId });
+    await LoginAuditEventModel.deleteMany({ userId });
+    await SessionModel.deleteMany({ userId });
+    // Audit blocks are strictly append-only: they are NEVER deleted, not even
+    // for test accounts, because removing a block breaks the hash chain.
+    await UserModel.deleteOne({ id: userId });
   }
   if (server) {
     await new Promise<void>((resolve, reject) => {
       server?.close((error) => (error ? reject(error) : resolve()));
     });
   }
-  await pool.end();
+  await disconnectDb();
 });
 
 test("a normal USER session cannot perform administrator actions", async () => {
@@ -152,6 +157,111 @@ test("a normal USER session cannot perform administrator actions", async () => {
     const response = await request(path, { cookie });
     assert.equal(response.status, 200, `${path} must remain readable by USER sessions`);
   }
+
+  // Self-revocation reports its outcome so the client can leave the authenticated
+  // workspace without a follow-up request using the now-invalid session cookie.
+  const secondLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "user-agent": "sentrix-self-revoke-regression-test",
+      "x-device-id": `self-revoke-test-${identifier}`,
+    },
+    body: JSON.stringify({ email, password, rememberDevice: false }),
+  });
+  assert.equal(secondLogin.status, 200);
+  const secondCookie = secondLogin.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(secondCookie, "second login must issue a session cookie");
+
+  const sessionsResponse = await fetch(`${baseUrl}/user/sessions`, { headers: { cookie: secondCookie } });
+  const sessionsBody = (await sessionsResponse.json()) as { sessions?: Array<{ id: number; isCurrent: boolean }> };
+  const currentSession = sessionsBody.sessions?.find((session) => session.isCurrent);
+  assert.ok(currentSession, "the second login must be the current session");
+
+  const notificationResponse = await fetch(`${baseUrl}/notifications`, { headers: { cookie: secondCookie } });
+  const notificationBody = (await notificationResponse.json()) as {
+    items?: Array<{ id: number; relatedEntityId: string | null; readAt: string | null }>;
+  };
+  const loginNotification = notificationBody.items?.find(
+    (notification) => notification.relatedEntityId === String(currentSession.id) && !notification.readAt,
+  );
+  assert.ok(loginNotification, "the new-device login must persist its notification");
+
+  const initialStreamResponse = await fetch(`${baseUrl}/notifications/stream`, {
+    headers: { cookie: secondCookie },
+  });
+  assert.equal(initialStreamResponse.status, 200);
+  const initialStreamReader = initialStreamResponse.body?.getReader();
+  assert.ok(initialStreamReader, "the SSE stream must expose a readable body");
+  const initialStreamChunk = new TextDecoder().decode((await initialStreamReader.read()).value);
+  assert.ok(initialStreamChunk.includes(`"eventId":"${loginNotification.id}"`));
+  const streamCursor = initialStreamChunk.match(/^id: ([^\r\n]+)/m)?.[1];
+  assert.match(streamCursor ?? "", /.+:\d+$/, "SSE cursor must include the process epoch and sequence");
+  await initialStreamReader.cancel();
+
+  const reconnectResponse = await fetch(`${baseUrl}/notifications/stream`, {
+    headers: { cookie: secondCookie, "last-event-id": streamCursor ?? "" },
+  });
+  const reconnectReader = reconnectResponse.body?.getReader();
+  assert.ok(reconnectReader, "the SSE stream must reconnect");
+  const replayChunk = new TextDecoder().decode((await reconnectReader.read()).value);
+  assert.ok(replayChunk.includes(`"eventId":"${loginNotification.id}"`), "unread persisted event must catch up");
+  let reconnectPrelude = replayChunk;
+  while (!reconnectPrelude.includes("event: ready")) {
+    reconnectPrelude += new TextDecoder().decode((await reconnectReader.read()).value);
+  }
+  const nextLiveEvent = reconnectReader.read();
+  const thirdLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "user-agent": "sentrix-sse-reconnect-regression-test",
+      "x-device-id": `sse-reconnect-test-${identifier}`,
+    },
+    body: JSON.stringify({ email, password, rememberDevice: false }),
+  });
+  assert.equal(thirdLogin.status, 200);
+  const liveChunk = new TextDecoder().decode((await nextLiveEvent).value);
+  assert.match(liveChunk, /event: security-event/);
+  assert.doesNotMatch(liveChunk, new RegExp(`\\"eventId\\":\\"${loginNotification.id}\\"`));
+  await reconnectReader.cancel();
+
+  const otherEmail = `authorization-other-${identifier}@example.invalid`;
+  const otherRegistration = await request("/auth/register", {
+    method: "POST",
+    body: {
+      fullName: "Authorization Isolation Test",
+      email: otherEmail,
+      password,
+      passwordConfirmation: password,
+    },
+  });
+  assert.equal(otherRegistration.status, 201);
+  const otherLogin = await fetch(`${baseUrl}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-device-id": `isolation-test-${identifier}` },
+    body: JSON.stringify({ email: otherEmail, password, rememberDevice: false }),
+  });
+  assert.equal(otherLogin.status, 200);
+  const otherCookie = otherLogin.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(otherCookie, "the other account must receive its own session cookie");
+
+  const crossUserRevoke = await fetch(`${baseUrl}/user/sessions/${currentSession.id}`, {
+    method: "DELETE",
+    headers: { cookie: otherCookie },
+  });
+  assert.equal(crossUserRevoke.status, 404, "one user cannot revoke another user's session");
+  assert.equal((await request("/auth/me", { cookie: secondCookie })).status, 200);
+
+  const selfRevoke = await fetch(`${baseUrl}/user/sessions/${currentSession.id}`, {
+    method: "DELETE",
+    headers: { cookie: secondCookie },
+  });
+  const selfRevokeBody = (await selfRevoke.json()) as { wasCurrentSession?: boolean };
+  assert.equal(selfRevoke.status, 200);
+  assert.equal(selfRevokeBody.wasCurrentSession, true);
+  assert.equal((await request("/auth/me", { cookie: secondCookie })).status, 401);
+  assert.equal((await request("/auth/me", { cookie })).status, 200, "another active session must remain valid");
 
   const logout = await request("/auth/logout", { method: "POST", cookie });
   assert.equal(logout.status, 204);

@@ -1,6 +1,5 @@
 import { Router, type IRouter } from "express";
-import { asc, count, desc, eq, max } from "drizzle-orm";
-import { db, auditBlocksTable, riskEvaluationsTable, securityAlertsTable, securityIncidentsTable } from "@workspace/db";
+import { AuditBlockModel, RiskEvaluationModel, SecurityAlertModel, SecurityIncidentModel } from "@workspace/db";
 import {
   GetDashboardSummaryResponse,
   ListAlertsResponse,
@@ -22,24 +21,24 @@ router.use(requireAuth);
 
 router.get("/workspace/summary", async (_request, response): Promise<void> => {
   const [alertCounts, incidentCounts, latestRisk] = await Promise.all([
-    db.select({ value: count() }).from(securityAlertsTable).where(eq(securityAlertsTable.status, "New")),
-    db.select({ value: count() }).from(securityIncidentsTable).where(eq(securityIncidentsTable.status, "Open")),
-    db.select({ value: max(riskEvaluationsTable.riskScore) }).from(riskEvaluationsTable),
+    SecurityAlertModel.countDocuments({ status: "New" }),
+    SecurityIncidentModel.countDocuments({ status: "Open" }),
+    RiskEvaluationModel.findOne().sort({ riskScore: -1 }).limit(1).lean(),
   ]);
-  const overallRisk = Math.min(100, Number(latestRisk[0]?.value ?? 0));
+  const overallRisk = Math.min(100, Number(latestRisk?.riskScore ?? 0));
   response.json(
     GetDashboardSummaryResponse.parse({
       overallRisk,
       trustScore: 100 - overallRisk,
-      activeAlerts: Number(alertCounts[0]?.value ?? 0),
-      openIncidents: Number(incidentCounts[0]?.value ?? 0),
+      activeAlerts: alertCounts,
+      openIncidents: incidentCounts,
       lastPolicyEvaluation: new Date().toISOString(),
     }),
   );
 });
 
 router.get("/workspace/alerts", async (_request, response): Promise<void> => {
-  const rows = await db.select().from(securityAlertsTable).orderBy(desc(securityAlertsTable.createdAt));
+  const rows = await SecurityAlertModel.find().sort({ createdAt: -1 }).lean();
   response.json(ListAlertsResponse.parse(rows.map((row) => ({
     id: row.id,
     title: row.title,
@@ -54,7 +53,7 @@ router.get("/workspace/alerts", async (_request, response): Promise<void> => {
 });
 
 router.get("/workspace/risk-evaluations", async (_request, response): Promise<void> => {
-  const rows = await db.select().from(riskEvaluationsTable).orderBy(desc(riskEvaluationsTable.createdAt)).limit(50);
+  const rows = await RiskEvaluationModel.find().sort({ createdAt: -1 }).limit(50).lean();
   response.json(
     ListRiskEvaluationsResponse.parse(
       rows.map((evaluation) => ({
@@ -67,7 +66,7 @@ router.get("/workspace/risk-evaluations", async (_request, response): Promise<vo
         riskLevel: evaluation.riskLevel,
         accessDecision: evaluation.accessDecision,
         riskFactors: evaluation.riskFactors,
-        timestamp: evaluation.createdAt.toISOString(),
+        timestamp: evaluation.createdAt?.toISOString() || new Date().toISOString(),
       })),
     ),
   );
@@ -80,11 +79,11 @@ router.patch("/workspace/alerts/:id", requireAdmin, async (request, response): P
     response.status(400).json({ error: "Invalid alert update." });
     return;
   }
-  const [updated] = await db
-    .update(securityAlertsTable)
-    .set({ status: body.data.status })
-    .where(eq(securityAlertsTable.id, params.data.id))
-    .returning();
+  const updated = await SecurityAlertModel.findOneAndUpdate(
+    { id: params.data.id },
+    { status: body.data.status },
+    { new: true }
+  ).lean();
   if (!updated) {
     response.status(404).json({ error: "Alert not found." });
     return;
@@ -98,7 +97,7 @@ router.patch("/workspace/alerts/:id", requireAdmin, async (request, response): P
 });
 
 router.get("/workspace/incidents", async (_request, response): Promise<void> => {
-  const rows = await db.select().from(securityIncidentsTable).orderBy(asc(securityIncidentsTable.id));
+  const rows = await SecurityIncidentModel.find().sort({ id: 1 }).lean();
   response.json(ListIncidentsResponse.parse(rows.map((row) => ({
     id: row.id,
     title: row.title,
@@ -117,11 +116,11 @@ router.patch("/workspace/incidents/:id", requireAdmin, async (request, response)
     response.status(400).json({ error: "Invalid incident update." });
     return;
   }
-  const [updated] = await db
-    .update(securityIncidentsTable)
-    .set({ status: body.data.status })
-    .where(eq(securityIncidentsTable.id, params.data.id))
-    .returning();
+  const updated = await SecurityIncidentModel.findOneAndUpdate(
+    { id: params.data.id },
+    { status: body.data.status },
+    { new: true }
+  ).lean();
   if (!updated) {
     response.status(404).json({ error: "Incident not found." });
     return;
@@ -135,7 +134,7 @@ router.patch("/workspace/incidents/:id", requireAdmin, async (request, response)
 });
 
 router.get("/workspace/audit-blocks", async (_request, response): Promise<void> => {
-  const rows = await db.select().from(auditBlocksTable).orderBy(desc(auditBlocksTable.index)).limit(50);
+  const rows = await AuditBlockModel.find().sort({ index: -1 }).limit(50).lean();
   response.json(ListAuditBlocksResponse.parse(rows.map((row) => ({
     index: row.index,
     event: row.eventType,

@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
-import { and, eq, isNull } from "drizzle-orm";
 import {
-  db,
-  securityAlertsTable,
-  securityBlocksTable,
-  securityIncidentsTable,
-  usersTable,
+  UserModel,
+  SecurityAlertModel,
+  SecurityBlockModel,
+  SecurityIncidentModel,
   type User,
 } from "@workspace/db";
 import type { RiskEvaluationResult } from "./risk";
 import { appendAuditBlock } from "./audit";
+import { publishSecurityEvent } from "./event-bus";
+import { approxLocationString } from "./geo";
+import { notifySecurityAlert, notifyAccountBlocked } from "./mail-notifier";
 import { predictThreat, type MlFeatures } from "./ml";
 
 function alertSeverity(score: number, mlPrediction: string | null) {
@@ -64,7 +65,7 @@ export async function recordRiskSecurityEvent(input: {
   const alertId = `ALT-${randomUUID().slice(0, 8).toUpperCase()}`;
   const now = new Date();
   const explanation = `Zero Trust scored ${input.evaluation.riskScore}/100 (${input.evaluation.riskLevel}) from ${input.evaluation.riskFactors.join(", ")}. ML result: ${mlPrediction}.`;
-  await db.insert(securityAlertsTable).values({
+  const alertDoc = await SecurityAlertModel.create({
     id: alertId,
     title: input.eventType === "CONTROLLED_DEMONSTRATION_EVENT" ? "Controlled demonstration event" : "High-risk access event",
     severity,
@@ -82,10 +83,23 @@ export async function recordRiskSecurityEvent(input: {
     mlPrediction,
   });
 
+  // Email security alert — only sent when an SMTP provider is configured;
+  // fire-and-forget, never blocks the pipeline.
+  notifySecurityAlert({
+    userId: input.user.id,
+    alertId,
+    severity,
+    riskScore: input.evaluation.riskScore,
+    riskLevel: input.evaluation.riskLevel,
+    riskFactors: input.evaluation.riskFactors,
+    ipAddress: input.evaluation.ipAddress ?? null,
+    deviceIdentifier: input.evaluation.deviceIdentifier ?? null,
+  });
+
   let incidentId: string | null = null;
   if (severity === "High" || severity === "Critical") {
     incidentId = `INC-${randomUUID().slice(0, 8).toUpperCase()}`;
-    await db.insert(securityIncidentsTable).values({
+    await SecurityIncidentModel.create({
       id: incidentId,
       alertId,
       title: severity === "Critical" ? "Critical access anomaly" : "Elevated access anomaly",
@@ -103,17 +117,27 @@ export async function recordRiskSecurityEvent(input: {
     actorUserId: input.user.id,
     eventData: { alertId, incidentId, eventType: input.eventType ?? "HIGH_RISK_LOGIN", severity, riskScore: input.evaluation.riskScore, mlPrediction },
   });
+
+  // Real-time fan-out of the persisted alert (and its incident, when created)
+  // to connected admins. User-facing delivery, when applicable, goes through
+  // createSecurityAlertNotification — this event targets the admin console.
+  const nowIso = now.toISOString();
+  publishSecurityEvent({ kind: "alert", userId: null, eventId: alertId, at: nowIso });
+  if (incidentId) {
+    publishSecurityEvent({ kind: "incident", userId: null, eventId: incidentId, at: nowIso });
+  }
+
   return { alertId, incidentId, mlPrediction };
 }
 
 export async function blockUser(input: { userId: number; adminUserId: number; reason: string }) {
-  const [user] = await db
-    .update(usersTable)
-    .set({ isBlocked: true, blockedAt: new Date(), blockedReason: input.reason.slice(0, 500) })
-    .where(eq(usersTable.id, input.userId))
-    .returning({ id: usersTable.id, email: usersTable.email });
+  const user = await UserModel.findOneAndUpdate(
+    { id: input.userId },
+    { isBlocked: true, blockedAt: new Date(), blockedReason: input.reason.slice(0, 500) },
+    { new: true }
+  ).select({ id: 1, email: 1 }).lean();
   if (!user) return null;
-  await db.insert(securityBlocksTable).values({
+  await SecurityBlockModel.create({
     blockType: "USER",
     userId: input.userId,
     reason: input.reason.slice(0, 500),
@@ -125,26 +149,24 @@ export async function blockUser(input: { userId: number; adminUserId: number; re
     createdByUserId: input.adminUserId,
     eventData: { blockedUserId: input.userId, reason: input.reason },
   });
+  notifyAccountBlocked({ userId: input.userId, reason: input.reason });
   return user;
 }
 
 export async function blockIp(input: { ipAddress: string; adminUserId: number; reason: string }) {
   const ipAddress = input.ipAddress.trim();
-  const [existing] = await db
-    .select({ id: securityBlocksTable.id })
-    .from(securityBlocksTable)
-    .where(and(eq(securityBlocksTable.blockType, "IP"), eq(securityBlocksTable.ipAddress, ipAddress), isNull(securityBlocksTable.revokedAt)))
-    .limit(1);
+  const existing = await SecurityBlockModel.findOne({
+    blockType: "IP",
+    ipAddress,
+    revokedAt: null,
+  }).limit(1).lean();
   if (existing) return { id: existing.id, ipAddress };
-  const [block] = await db
-    .insert(securityBlocksTable)
-    .values({
-      blockType: "IP",
-      ipAddress,
-      reason: input.reason.slice(0, 500),
-      createdByUserId: input.adminUserId,
-    })
-    .returning({ id: securityBlocksTable.id });
+  const block = await SecurityBlockModel.create({
+    blockType: "IP",
+    ipAddress,
+    reason: input.reason.slice(0, 500),
+    createdByUserId: input.adminUserId,
+  });
   await appendAuditBlock({
     eventType: "IP_BLOCKED",
     actorUserId: input.adminUserId,

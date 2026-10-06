@@ -47,3 +47,14 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Environment and secrets
+.env
+.env.*
+*.env
+*.b64
+*.bin
+*cookies*.txt
+
+.freebuff/
+

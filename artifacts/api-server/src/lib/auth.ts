@@ -5,8 +5,14 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { and, eq, gt, isNull } from "drizzle-orm";
-import { db, authTokensTable, loginAuditEventsTable, securityBlocksTable, sessionsTable, usersTable, type User } from "@workspace/db";
+import {
+  UserModel,
+  SessionModel,
+  AuthTokenModel,
+  LoginAuditEventModel,
+  SecurityBlockModel,
+  type User
+} from "@workspace/db";
 
 const SESSION_COOKIE = "sentrix_session";
 const SHORT_SESSION_MS = 8 * 60 * 60 * 1000;
@@ -93,21 +99,18 @@ export async function createSession(
   const token = createOpaqueToken();
   const maxAge = rememberDevice ? LONG_SESSION_MS : SHORT_SESSION_MS;
   const expiresAt = new Date(Date.now() + maxAge);
-  const [session] = await db
-    .insert(sessionsTable)
-    .values({
-      userId: user.id,
-      tokenHash: hashToken(token),
-      deviceIdentifier:
-        request.get("x-device-id")?.trim().slice(0, 240) ??
-        request.get("sec-ch-ua")?.slice(0, 240) ??
-        request.get("user-agent")?.slice(0, 240) ??
-        null,
-      ipAddress: request.ip?.slice(0, 120) ?? null,
-      userAgent: request.get("user-agent")?.slice(0, 500) ?? null,
-      expiresAt,
-    })
-    .returning({ id: sessionsTable.id });
+  const session = await SessionModel.create({
+    userId: user.id,
+    tokenHash: hashToken(token),
+    deviceIdentifier:
+      request.get("x-device-id")?.trim().slice(0, 240) ??
+      request.get("sec-ch-ua")?.slice(0, 240) ??
+      request.get("user-agent")?.slice(0, 240) ??
+      null,
+    ipAddress: request.ip?.slice(0, 120) ?? null,
+    userAgent: request.get("user-agent")?.slice(0, 500) ?? null,
+    expiresAt,
+  });
   res.cookie(SESSION_COOKIE, token, cookieOptions(maxAge));
   res.locals.sessionId = session.id;
   return session.id;
@@ -118,33 +121,30 @@ export async function getSessionUser(request: Request): Promise<{ user: User; se
   if (typeof token !== "string" || token.length < 20) return null;
   const ipAddress = request.ip?.slice(0, 120) ?? null;
   if (ipAddress) {
-    const [ipBlock] = await db
-      .select({ id: securityBlocksTable.id })
-      .from(securityBlocksTable)
-      .where(and(eq(securityBlocksTable.blockType, "IP"), eq(securityBlocksTable.ipAddress, ipAddress), isNull(securityBlocksTable.revokedAt)))
-      .limit(1);
+    const ipBlock = await SecurityBlockModel.findOne({
+      blockType: "IP",
+      ipAddress,
+      revokedAt: null,
+    }).limit(1);
     if (ipBlock) return null;
   }
-  const [row] = await db
-    .select({ session: sessionsTable, user: usersTable })
-    .from(sessionsTable)
-    .innerJoin(usersTable, eq(usersTable.id, sessionsTable.userId))
-    .where(
-      and(
-        eq(sessionsTable.tokenHash, hashToken(token)),
-        isNull(sessionsTable.logoutAt),
-        gt(sessionsTable.expiresAt, new Date()),
-        eq(usersTable.isActive, true),
-        eq(usersTable.isBlocked, false),
-      ),
-    )
-    .limit(1);
-  if (!row) return null;
-  await db
-    .update(sessionsTable)
-    .set({ lastSeenAt: new Date() })
-    .where(eq(sessionsTable.id, row.session.id));
-  return { user: row.user, sessionId: row.session.id };
+  const session = await SessionModel.findOne({
+    tokenHash: hashToken(token),
+    logoutAt: null,
+    expiresAt: { $gt: new Date() },
+  }).lean();
+  if (!session) return null;
+  const user = await UserModel.findOne({
+    id: session.userId,
+    isActive: true,
+    isBlocked: false,
+  }).lean();
+  if (!user) return null;
+  await SessionModel.updateOne(
+    { id: session.id },
+    { lastSeenAt: new Date() }
+  );
+  return { user: user as User, sessionId: session.id };
 }
 
 export async function requireAuth(request: Request, response: Response, next: NextFunction): Promise<void> {
@@ -175,7 +175,7 @@ export async function recordLoginAudit(values: {
   success: boolean;
   reason?: string;
 }): Promise<void> {
-  await db.insert(loginAuditEventsTable).values({
+  await LoginAuditEventModel.create({
     userId: values.userId ?? null,
     eventType: values.eventType,
     ipAddress: values.request.ip?.slice(0, 120) ?? null,

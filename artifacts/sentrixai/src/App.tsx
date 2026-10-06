@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useSecurityStream, type SecurityStreamEvent } from '@/hooks/use-security-stream';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Activity,
@@ -39,6 +40,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { useRef } from 'react';
 import { Link, Router as WouterRouter, useLocation } from 'wouter';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -54,13 +56,17 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import Landing from '@/pages/Landing';
+import { UserWorkspace } from '@/components/workspace/UserWorkspace';
+import type { UserAuth } from '@/lib/api';
+import { getDeviceId } from '@/lib/device-identity';
 
 const queryClient = new QueryClient();
 
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: { 'Content-Type': 'application/json', 'x-device-id': getDeviceId(), ...(init?.headers ?? {}) },
     ...init,
   });
   if (!response.ok) {
@@ -122,6 +128,15 @@ type AuditBlock = {
 };
 type IntelResult = { ip: string; reputation: string; source: string; lastSeen: string };
 type ForensicLog = { eventType: string; actor: string; ip: string; device: string; timestamp: string; outcome: string };
+type AdminNotification = {
+  id: number;
+  type: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  createdAt: string;
+  readAt: string | null;
+};
+type RiskTrendPoint = { timestamp: string; riskScore: number; riskLevel: string };
 
 const navGroups: { label: string; items: { label: string; href: string; icon: LucideIcon }[] }[] = [
   {
@@ -220,48 +235,161 @@ function WorkspaceEntry() {
   const [booted, setBooted] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+  const [showSignIn, setShowSignIn] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserAuth | null>(null);
+
+  const checkAuth = async () => {
+    try {
+      const user = await apiRequest<UserAuth>('/api/auth/me');
+      setCurrentUser(user);
+      setAuthenticated(true);
+    } catch {
+      setCurrentUser(null);
+      setAuthenticated(false);
+    } finally {
+      setAuthChecked(true);
+    }
+  };
+
   useEffect(() => {
     const timer = window.setTimeout(() => setBooted(true), 900);
     return () => window.clearTimeout(timer);
   }, []);
+
   useEffect(() => {
-    apiRequest('/api/auth/me')
-      .then(() => setAuthenticated(true))
-      .catch(() => setAuthenticated(false))
-      .finally(() => setAuthChecked(true));
+    void checkAuth();
   }, []);
+
   if (!booted || !authChecked) return <Splash />;
-  if (!authenticated) return <SignIn onSignIn={() => setAuthenticated(true)} />;
-  return <Workspace onSignOut={async () => { await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined); setAuthenticated(false); }} />;
+  if (!authenticated) {
+    if (showSignIn) {
+      return (
+        <SignIn
+          onSignIn={async () => {
+            await checkAuth();
+          }}
+          onBackToLanding={() => setShowSignIn(false)}
+        />
+      );
+    }
+    return <Landing onNavigateToSignIn={() => setShowSignIn(true)} />;
+  }
+
+  const handleSignOut = async (sessionAlreadyRevoked = false) => {
+    if (!sessionAlreadyRevoked) {
+      await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    }
+    setCurrentUser(null);
+    setAuthenticated(false);
+  };
+
+  if (currentUser?.role === 'USER') {
+    return <UserWorkspace user={currentUser} onSignOut={handleSignOut} onSessionRevoked={() => handleSignOut(true)} />;
+  }
+
+  return <Workspace onSignOut={handleSignOut} />;
 }
 
 function Splash() {
   const checks = ['Zero Trust Engine', 'Threat Detection Engine', 'Blockchain Audit'];
-  return <div className="splash">
-    <div className="splash-inner">
-      <div className="splash-orbit"><div className="brand-mark" /></div>
-      <div className="splash-wordmark">SENTRIXAI</div>
-      <div className="splash-tagline">AI-Powered Zero Trust Cybersecurity</div>
-      <div className="splash-status">Initializing Secure Environment…</div>
-      <div className="splash-checks">{checks.map((check, index) => <div className="splash-check" key={check} style={{ animationDelay: `${index * 160 + 120}ms` }}><span className="splash-check-dot"><Check /></span><span>{check}</span><span className="splash-check-state">READY</span></div>)}</div>
-      <div className="splash-secured"><CircleCheck /> SYSTEM SECURED</div>
-      <div className="splash-line" />
+  return (
+    <div className="splash">
+      <div className="splash-inner">
+        <div className="splash-orbit">
+          <div className="brand-mark" />
+        </div>
+        <div className="splash-wordmark">SENTRIXAI</div>
+        <div className="splash-tagline">AI-Powered Zero Trust Cybersecurity</div>
+        <div className="splash-status">Initializing Secure Environment…</div>
+        <div className="splash-checks">
+          {checks.map((check, index) => (
+            <div
+              className="splash-check"
+              key={check}
+              style={{ animationDelay: `${index * 160 + 120}ms` }}
+            >
+              <span className="splash-check-dot">
+                <Check />
+              </span>
+              <span>{check}</span>
+              <span className="splash-check-state">READY</span>
+            </div>
+          ))}
+        </div>
+        <div className="splash-secured">
+          <CircleCheck /> SYSTEM SECURED
+        </div>
+        <div className="splash-line" />
+      </div>
     </div>
-  </div>;
+  );
 }
 
-function SignIn({ onSignIn }: { onSignIn: () => void }) {
+function SignIn({
+  onSignIn,
+  onBackToLanding,
+}: {
+  onSignIn: () => void;
+  onBackToLanding: () => void;
+}) {
+  const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'error' | 'info'; text: string } | null>(null);
+
   const submit = async () => {
     if (!email.trim() || !password.trim()) {
-      setNotice({ tone: 'error', text: 'Enter an operator email and access key to continue.' });
+      setNotice({ tone: 'error', text: 'Enter an email and password to continue.' });
       return;
     }
+
+    if (mode === 'register') {
+      if (!fullName.trim()) {
+        setNotice({ tone: 'error', text: 'Enter your full name to create an account.' });
+        return;
+      }
+      if (password !== passwordConfirm) {
+        setNotice({ tone: 'error', text: 'Passwords do not match.' });
+        return;
+      }
+      if (password.length < 8) {
+        setNotice({ tone: 'error', text: 'Password must be at least 8 characters long.' });
+        return;
+      }
+
+      setNotice({ tone: 'info', text: 'Creating secure account & verifying Zero Trust posture…' });
+      setLoading(true);
+      try {
+        await apiRequest('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            fullName: fullName.trim(),
+            email: email.trim(),
+            password,
+            passwordConfirmation: passwordConfirm,
+          }),
+        });
+        setNotice({ tone: 'info', text: 'Account created successfully. Email verification is disabled in demo mode. Logging in...' });
+        await apiRequest('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim(), password, rememberDevice: remember }),
+        });
+        onSignIn();
+      } catch (error) {
+        setNotice({
+          tone: 'error',
+          text: error instanceof Error ? error.message : 'Registration failed.',
+        });
+        setLoading(false);
+      }
+      return;
+    }
+
     setNotice({ tone: 'info', text: 'Verifying operator access…' });
     setLoading(true);
     try {
@@ -271,36 +399,285 @@ function SignIn({ onSignIn }: { onSignIn: () => void }) {
       });
       onSignIn();
     } catch (error) {
-      setNotice({ tone: 'error', text: error instanceof Error ? error.message : 'Unable to sign in.' });
+      setNotice({
+        tone: 'error',
+        text: error instanceof Error ? error.message : 'Unable to sign in.',
+      });
       setLoading(false);
     }
   };
+
   return (
     <div className="login-screen">
+      <button className="back-to-landing" onClick={onBackToLanding} aria-label="Back to landing page">
+        ← Back to SentrixAI
+      </button>
       <section className="login-panel">
-        <div className="login-brand"><div className="brand-mark" style={{ background: 'hsl(224 54% 30%)' }} /><div><div className="brand-name" style={{ color: 'hsl(224 45% 17%)', fontSize: 19 }}>TRINETRA AI</div><div className="brand-subtitle">SentrixAI Security Intelligence</div></div></div>
-        <div style={{ marginTop: 62 }}>
-          <div className="eyebrow">Security desk / operator access</div>
-          <h1 style={{ font: "700 34px/1.05 'Space Grotesk'", letterSpacing: '-.055em', margin: '12px 0 0' }}>A calmer view of<br />what is at risk.</h1>
-          <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: 12, lineHeight: 1.8, maxWidth: 350, marginTop: 15 }}>Sign in to review zero-trust decisions, understand active signals, and keep your response trail intact.</p>
-          <label className="input-label" htmlFor="operator-email">Operator email</label>
-          <input className="field" id="operator-email" data-testid="input-operator-email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" style={{ width: '100%' }} />
-          <label className="input-label" htmlFor="operator-password">Access key</label>
-          <div className="password-field"><input className="field" id="operator-password" data-testid="input-operator-password" type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" style={{ width: '100%', paddingRight: 40 }} /><button className="password-toggle" type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide access key' : 'Show access key'} data-testid="button-toggle-password">{showPassword ? <EyeOff /> : <Eye />}</button></div>
-          <div className="login-options"><label className="check-label"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} data-testid="checkbox-remember-me" /><span>Remember this device</span></label><button className="text-button" type="button" data-testid="button-forgot-password" onClick={() => setNotice({ tone: 'info', text: 'Use the password recovery endpoint. Delivery depends on a configured email provider.' })}>Forgot access key?</button></div>
-          {notice && <div className={`auth-notice ${notice.tone}`} role="status">{notice.tone === 'error' ? <CircleAlert /> : <CircleCheck />}<span>{notice.text}</span></div>}
-          <button className="button button-primary" data-testid="button-sign-in" onClick={submit} disabled={loading} style={{ width: '100%', marginTop: 20 }}>{loading ? <><LoaderCircle className="spin" /> Checking local access…</> : <>Enter command center <ArrowUpRight /></>}</button>
-          <div className="login-create">Need an operator account? <button className="text-button" type="button" data-testid="button-create-account" onClick={() => setNotice({ tone: 'info', text: 'Account creation is handled by the server registration flow.' })}>Request setup</button></div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 14, color: 'hsl(var(--muted-foreground))', fontSize: 10 }}><CircleCheck style={{ width: 14, color: 'hsl(169 42% 36%)' }} /> Server-authorized session · httpOnly cookie</div>
+        <div className="login-brand">
+          <div className="brand-mark" style={{ background: 'hsl(224 54% 30%)' }} />
+          <div>
+            <div className="brand-name" style={{ color: 'hsl(224 45% 17%)', fontSize: 19 }}>
+              SENTRIXAI
+            </div>
+            <div className="brand-subtitle">SECURE TODAY. SMARTER TOMORROW.</div>
+          </div>
+        </div>
+        <div style={{ marginTop: 42 }}>
+          {/* Sign In vs Register Tabs */}
+          <div
+            style={{
+              display: 'flex',
+              gap: 4,
+              padding: 4,
+              background: 'hsl(220 28% 94%)',
+              borderRadius: 12,
+              marginBottom: 20,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setNotice(null);
+              }}
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 700,
+                border: 0,
+                background: mode === 'signin' ? 'white' : 'transparent',
+                color: mode === 'signin' ? 'hsl(224 45% 17%)' : 'hsl(222 18% 48%)',
+                boxShadow: mode === 'signin' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setNotice(null);
+              }}
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 700,
+                border: 0,
+                background: mode === 'register' ? 'white' : 'transparent',
+                color: mode === 'register' ? 'hsl(224 45% 17%)' : 'hsl(222 18% 48%)',
+                boxShadow: mode === 'register' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              Create Account
+            </button>
+          </div>
+
+          <div className="eyebrow">
+            {mode === 'signin' ? 'Secure workspace access' : 'New operator registration'}
+          </div>
+          <h1
+            style={{
+              font: "700 28px/1.1 'Space Grotesk'",
+              letterSpacing: '-.055em',
+              margin: '8px 0 0',
+            }}
+          >
+            {mode === 'signin' ? (
+              <>
+                A calmer view of
+                <br />
+                what is at risk.
+              </>
+            ) : (
+              <>
+                Protected files.
+                <br />
+                Continuous trust.
+              </>
+            )}
+          </h1>
+          <p
+            style={{
+              color: 'hsl(var(--muted-foreground))',
+              fontSize: 12,
+              lineHeight: 1.6,
+              maxWidth: 350,
+              marginTop: 10,
+              marginBottom: 16,
+            }}
+          >
+            {mode === 'signin'
+              ? 'Sign in to access your personal secure file vault, view device sessions, and audit records.'
+              : 'Register your account to establish a Zero Trust personal workspace with tamper-evident audit protection.'}
+          </p>
+
+          {mode === 'register' && (
+            <>
+              <label className="input-label" htmlFor="register-name">
+                Full name
+              </label>
+              <input
+                className="field"
+                id="register-name"
+                data-testid="input-register-name"
+                value={fullName}
+                onChange={(event) => setFullName(event.target.value)}
+                autoComplete="name"
+                placeholder="Jane Doe"
+                style={{ width: '100%', marginBottom: 12 }}
+              />
+            </>
+          )}
+
+          <label className="input-label" htmlFor="operator-email">
+            {mode === 'signin' ? 'Operator or user email' : 'Email address'}
+          </label>
+          <input
+            className="field"
+            id="operator-email"
+            data-testid="input-operator-email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="username"
+            placeholder="user@example.com"
+            style={{ width: '100%', marginBottom: 12 }}
+          />
+
+          <label className="input-label" htmlFor="operator-password">
+            {mode === 'signin' ? 'Access key / Password' : 'Create password (min 8 chars)'}
+          </label>
+          <div className="password-field" style={{ marginBottom: mode === 'register' ? 12 : 0 }}>
+            <input
+              className="field"
+              id="operator-password"
+              data-testid="input-operator-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              style={{ width: '100%', paddingRight: 40 }}
+            />
+            <button
+              className="password-toggle"
+              type="button"
+              onClick={() => setShowPassword((visible) => !visible)}
+              aria-label={showPassword ? 'Hide access key' : 'Show access key'}
+              data-testid="button-toggle-password"
+            >
+              {showPassword ? <EyeOff /> : <Eye />}
+            </button>
+          </div>
+
+          {mode === 'register' && (
+            <>
+              <label className="input-label" htmlFor="register-password-confirm">
+                Confirm password
+              </label>
+              <input
+                className="field"
+                id="register-password-confirm"
+                data-testid="input-register-password-confirm"
+                type={showPassword ? 'text' : 'password'}
+                value={passwordConfirm}
+                onChange={(event) => setPasswordConfirm(event.target.value)}
+                autoComplete="new-password"
+                style={{ width: '100%' }}
+              />
+            </>
+          )}
+
+          {mode === 'signin' && (
+            <div className="login-options" style={{ marginTop: 10 }}>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => setRemember(event.target.checked)}
+                  data-testid="checkbox-remember-me"
+                />
+                <span>Remember this device</span>
+              </label>
+            </div>
+          )}
+
+          {notice && (
+            <div className={`auth-notice ${notice.tone}`} role="status" style={{ marginTop: 12 }}>
+              {notice.tone === 'error' ? <CircleAlert /> : <CircleCheck />}
+              <span>{notice.text}</span>
+            </div>
+          )}
+
+          <button
+            className="button button-primary"
+            data-testid="button-sign-in"
+            onClick={submit}
+            disabled={loading}
+            style={{ width: '100%', marginTop: 18 }}
+          >
+            {loading ? (
+              <>
+                <LoaderCircle className="spin" />{' '}
+                {mode === 'register' ? 'Creating account…' : 'Checking access…'}
+              </>
+            ) : mode === 'register' ? (
+              <>
+                Create secure account <ArrowUpRight />
+              </>
+            ) : (
+              <>
+                Enter workspace <ArrowUpRight />
+              </>
+            )}
+          </button>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              marginTop: 14,
+              color: 'hsl(var(--muted-foreground))',
+              fontSize: 10,
+            }}
+          >
+            <CircleCheck style={{ width: 14, color: 'hsl(169 42% 36%)' }} /> Server-authorized session
+            · httpOnly cookie · Zero Trust protected
+          </div>
         </div>
       </section>
       <section className="login-visual">
         <div className="login-visual-content">
-          <div className="eyebrow" style={{ color: 'hsl(171 43% 74%)' }}>Trust is a running state</div>
-          <h2>Signals, context,<br />decisions — together.</h2>
-          <p>SentrixAI gives the team one composed operational surface for identity risk, machine learning detections, response, and evidence.</p>
-           <div className="feature-list">
-             {['Policy-aware zero-trust posture', 'TRINETRA AI explanations for every signal', 'Tamper-evident response history'].map((item) => <div className="feature-item" key={item}><Check />{item}</div>)}
+          <div className="eyebrow" style={{ color: 'hsl(171 43% 74%)' }}>
+            Trust is a running state
+          </div>
+          <h2>
+            Signals, context,
+            <br />
+            decisions — together.
+          </h2>
+          <p>
+            SentrixAI gives users and security teams one unified, verifiable surface for identity risk,
+            Zero Trust file protection, and immutable audit transparency.
+          </p>
+          <div className="feature-list">
+            {[
+              'Zero Trust personal secure file vault',
+              'Cryptographically sealed SHA-256 integrity hashing',
+              'Tamper-evident immutable audit chain',
+            ].map((item) => (
+              <div className="feature-item" key={item}>
+                <Check />
+                {item}
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -316,6 +693,9 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
   const [incidents, setIncidents] = useState<Incident[]>(initialIncidents);
   const [controls, setControls] = useState<ComplianceControl[]>(initialControls);
   const [blocks, setBlocks] = useState<AuditBlock[]>(initialBlocks);
+  const [operator, setOperator] = useState<UserAuth | null>(null);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [auditStatus, setAuditStatus] = useState<'UNKNOWN' | 'VERIFIED' | 'FAILED'>('UNKNOWN');
   const [pipelineStage, setPipelineStage] = useState(-1);
   const [aiMessage, setAiMessage] = useState('No active attack simulation. TRINETRA AI is watching the trust graph and will explain the next meaningful change.');
@@ -323,6 +703,30 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
   const [copilotPrompt, setCopilotPrompt] = useState('');
   const [aiProcessing, setAiProcessing] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [riskTrend, setRiskTrend] = useState<RiskTrendPoint[]>([]);
+
+  // ---- Real-time admin security stream (SSE) -------------------------------
+  // ADMIN connections receive alert/incident fan-out; the workspace refetches
+  // its REAL records when an event arrives — no polling, no fake data.
+  const { state: streamState, lastEvent } = useSecurityStream(true);
+  const [streamNotice, setStreamNotice] = useState<string | null>(null);
+  const seenAdminEventsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!lastEvent) return;
+    if (!seenAdminEventsRef.current.has(lastEvent.eventId)) {
+      seenAdminEventsRef.current.add(lastEvent.eventId);
+      const label =
+        lastEvent.kind === 'alert'
+          ? `New security alert ${lastEvent.eventId} recorded`
+          : `New incident ${lastEvent.eventId} opened`;
+      setStreamNotice(label);
+      window.setTimeout(() => {
+        setStreamNotice((current) => (current === label ? null : current));
+      }, 8_000);
+    }
+    void refreshWorkspace();
+  }, [lastEvent]);
 
   const activeKey = location === '/' ? 'overview' : location.replace('/', '');
   const pageMeta: Record<string, { title: string; description: string }> = {
@@ -342,16 +746,29 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
 
   const refreshWorkspace = async () => {
     try {
-      const [summary, nextAlerts, nextIncidents, nextBlocks] = await Promise.all([
+      const [me, summary, nextAlerts, nextIncidents, nextBlocks] = await Promise.all([
+        apiRequest<UserAuth>('/api/auth/me'),
         apiRequest<{ overallRisk: number; trustScore: number }>('/api/workspace/summary'),
         apiRequest<Alert[]>('/api/workspace/alerts'),
         apiRequest<Incident[]>('/api/workspace/incidents'),
         apiRequest<AuditBlock[]>('/api/workspace/audit-blocks'),
       ]);
+      setOperator(me);
       setRisk((current) => ({ ...current, overallRisk: summary.overallRisk, trustScore: summary.trustScore }));
       setAlerts(nextAlerts);
       setIncidents(nextIncidents);
       setBlocks(nextBlocks);
+      try {
+        const evals = await apiRequest<Array<{ riskScore: number; riskLevel: string; timestamp: string }>>('/api/workspace/risk-evaluations');
+        setRiskTrend(
+          [...evals]
+            .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+            .slice(-24)
+            .map((e) => ({ timestamp: e.timestamp, riskScore: e.riskScore, riskLevel: e.riskLevel }))
+        );
+      } catch {
+        setRiskTrend([]);
+      }
       try {
         setControls(await apiRequest<ComplianceControl[]>('/api/admin/compliance'));
       } catch {
@@ -361,7 +778,31 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
       if (error instanceof Error && error.message.includes('Authentication')) onSignOut();
     }
   };
-  useEffect(() => { void refreshWorkspace(); }, []);
+  const refreshNotifications = async () => {
+    try {
+      const res = await apiRequest<{ items: AdminNotification[] }>('/api/notifications');
+      setNotifications(res.items ?? []);
+    } catch {
+      setNotifications([]);
+    }
+  };
+  const [trinetraStatus, setTrinetraStatus] = useState<{
+    status: 'ONLINE' | 'FALLBACK';
+    mode: 'LOCAL_AI' | 'FALLBACK';
+    model?: string;
+    reachable: boolean;
+  }>({ status: 'ONLINE', mode: 'LOCAL_AI', model: 'llama3.2:3b', reachable: true });
+
+  useEffect(() => { void refreshWorkspace(); void refreshNotifications(); }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => void refreshNotifications(), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    apiRequest<{ status: 'ONLINE' | 'FALLBACK'; mode: 'LOCAL_AI' | 'FALLBACK'; model?: string; reachable: boolean }>('/api/trinetra/status')
+      .then((res) => setTrinetraStatus(res))
+      .catch(() => setTrinetraStatus({ status: 'FALLBACK', mode: 'FALLBACK', reachable: false }));
+  }, []);
   useEffect(() => {
     if (pipelineStage < 0 || pipelineStage >= 5) return;
     const timer = window.setTimeout(() => setPipelineStage((stage) => Math.min(stage + 1, 5)), 820);
@@ -428,11 +869,21 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
     setCopilotPrompt('');
     setAiProcessing(true);
     setToast('TRINETRA AI is reviewing server-provided security context.');
-    apiRequest<{ whyThisMatters: string; recommendedAction: string }>('/api/admin/trinetra/explain', {
+    const latestAlert = alerts[0];
+    apiRequest<{ whyThisMatters: string; recommendedAction: string; mode?: string; model?: string }>('/api/admin/trinetra/explain', {
       method: 'POST',
-      body: JSON.stringify({ question, riskScore: risk.overallRisk, riskLevel: risk.overallRisk >= 80 ? 'CRITICAL' : 'MEDIUM', riskFactors: alerts.slice(0, 3).map((alert) => alert.explanation), mlPrediction: 'SEE_ALERT_CONTEXT' }),
+      body: JSON.stringify({
+        question,
+        alertType: latestAlert?.source ?? 'WORKSPACE_REVIEW',
+        severity: latestAlert?.severity,
+        riskScore: risk.overallRisk,
+        riskLevel: risk.overallRisk >= 80 ? 'CRITICAL' : risk.overallRisk >= 60 ? 'HIGH' : risk.overallRisk >= 30 ? 'MEDIUM' : 'LOW',
+        riskFactors: alerts.slice(0, 3).map((alert) => alert.explanation.slice(0, 120)),
+        mlPrediction: 'SEE_ALERT_CONTEXT',
+      }),
     }).then((result) => {
-      setAiMessage(`${result.whyThisMatters} Recommended action: ${result.recommendedAction}`);
+      const engine = result.mode === 'LOCAL_AI' ? `Local AI (${result.model ?? 'llama3.2:3b'})` : 'Rule-based fallback (local AI unavailable)';
+      setAiMessage(`${result.whyThisMatters} Recommended action: ${result.recommendedAction}\n\nEngine: ${engine}`);
       setAiProcessing(false);
       setToast('TRINETRA AI completed a contextual review.');
     }).catch((error) => {
@@ -447,19 +898,19 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
       <main className="main-area">
         <header className="topbar">
           <div className="topbar-left"><button className="button button-quiet mobile-menu" data-testid="button-open-navigation" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button><div><div className="breadcrumb"><span>SENTRIXAI</span><ChevronRight /><span>Command center</span><ChevronRight /><strong>{meta.title}</strong></div><div className="topbar-title">{meta.title}</div></div></div>
-           <div className="topbar-right"><div className="live-indicator"><span className="live-dot" /> system operational</div><button className="header-icon" aria-label="Search workspace" data-testid="button-header-search" onClick={() => setToast('Workspace search is available from each operational table.')}><Search /></button><button className="header-icon notification-button" aria-label="View notifications" data-testid="button-header-notifications" onClick={() => setToast('Notifications are derived from persisted security records.')}><BellRing /><span /></button><div className="profile-wrap"><button className="profile-button" aria-expanded={profileOpen} aria-label="Open profile menu" data-testid="button-profile-menu" onClick={() => setProfileOpen((open) => !open)}><span className="operator-avatar">OP</span><span className="profile-name">Authenticated operator</span><ChevronDown /></button>{profileOpen && <div className="profile-menu"><div className="profile-menu-heading"><UserRound /><div><strong>Authenticated operator</strong><span>Server-authorized session</span></div></div><div className="profile-menu-note">Identity supplied by the API session</div><button className="profile-logout" onClick={onSignOut} data-testid="button-header-sign-out"><LogOut /> Sign out</button></div>}</div></div>
+           <div className="topbar-right"><div className="live-indicator" data-testid="admin-live-indicator" title={streamState === 'live' ? 'Real-time security event stream connected' : streamState === 'reconnecting' ? 'Real-time security event stream reconnecting' : 'Connecting to the real-time security event stream'}><span className={`live-dot ${streamState === 'live' ? '' : 'paused'}`} /> {streamState === 'live' ? 'LIVE security monitoring' : streamState === 'reconnecting' ? 'RECONNECTING…' : 'CONNECTING…'}</div><div className="profile-wrap"><button className="header-icon notification-button" aria-label="View notifications" data-testid="button-header-notifications" aria-expanded={notifOpen} onClick={() => setNotifOpen((open) => !open)}><BellRing />{notifications.some((n) => !n.readAt) && <span />}</button>{notifOpen && <div className="profile-menu" style={{ width: 340 }}><div className="profile-menu-heading"><BellRing /><div><strong>Security notifications</strong><span>{notifications.filter((n) => !n.readAt).length} unread</span></div></div><div style={{ maxHeight: 300, overflowY: 'auto' }}>{notifications.length === 0 ? <div className="profile-menu-note">No security notifications recorded.</div> : notifications.slice(0, 10).map((n) => <button key={n.id} className="profile-menu-note" style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', borderBottom: '1px solid hsl(226 28% 92%)', background: !n.readAt ? 'hsl(226 100% 97%)' : 'transparent' }} onClick={() => setNotifOpen(false)}><strong style={{ fontSize: 10, textTransform: 'uppercase' }}>{n.type.replaceAll('_', ' ')}</strong><div style={{ fontSize: 11, marginTop: 2 }}>{n.message.slice(0, 140)}{n.message.length > 140 ? '…' : ''}</div><span style={{ fontSize: 9, opacity: 0.7 }}>{new Date(n.createdAt).toLocaleString()}</span></button>)}</div></div>}</div><div className="profile-wrap"><button className="profile-button" aria-expanded={profileOpen} aria-label="Open profile menu" data-testid="button-profile-menu" onClick={() => setProfileOpen((open) => !open)}><span className="operator-avatar">{(operator?.fullName ?? 'OP').slice(0, 2).toUpperCase()}</span><span className="profile-name">{operator?.fullName ?? 'Authenticated operator'}</span><ChevronDown /></button>{profileOpen && <div className="profile-menu"><div className="profile-menu-heading"><UserRound /><div><strong>{operator?.fullName ?? 'Authenticated operator'}</strong><span>{operator?.email ?? ''}</span></div></div><div className="profile-menu-note">Role: {operator?.role ?? 'UNKNOWN'} · Identity supplied by the API session</div><button className="profile-logout" onClick={onSignOut} data-testid="button-header-sign-out"><LogOut /> Sign out</button></div>}</div></div>
         </header>
         <div className="main-content">
           <div className="page-heading">
             <div><div className="eyebrow">Operational view</div><h1>{meta.title}</h1><p>{meta.description}</p></div>
             {activeKey === 'overview' && <button className="button button-primary" data-testid="button-simulate-attack" onClick={simulateAttack} disabled={pipelineStage >= 0 && pipelineStage < 5}><Activity /> Simulate attack</button>}
           </div>
-          {activeKey === 'overview' && <Overview risk={risk} alerts={alerts} incidents={incidents} pipelineStage={pipelineStage} aiMessage={aiMessage} processing={aiProcessing} onSimulate={simulateAttack} />}
+          {activeKey === 'overview' && <Overview risk={risk} alerts={alerts} incidents={incidents} pipelineStage={pipelineStage} aiMessage={aiMessage} processing={aiProcessing} onSimulate={simulateAttack} trinetraStatus={trinetraStatus} riskTrend={riskTrend} />}
           {activeKey === 'zero-trust' && <ZeroTrust risk={risk} />}
-           {activeKey === 'threat-detection' && <ThreatDetection risk={risk} alerts={alerts} pipelineStage={pipelineStage} onSimulate={simulateAttack} />}
+           {activeKey === 'threat-detection' && <ThreatDetection risk={risk} alerts={alerts} pipelineStage={pipelineStage} onSimulate={simulateAttack} riskTrend={riskTrend} />}
           {activeKey === 'alerts' && <AlertsPage alerts={alerts} onStatus={updateAlertStatus} />}
           {activeKey === 'incidents' && <IncidentsPage incidents={incidents} onStatus={updateIncidentStatus} />}
-          {activeKey === 'trinetra-ai' && <CopilotPage message={aiMessage} prompt={copilotPrompt} processing={aiProcessing} onPrompt={setCopilotPrompt} onAsk={askTrinetra} />}
+          {activeKey === 'trinetra-ai' && <CopilotPage message={aiMessage} prompt={copilotPrompt} processing={aiProcessing} onPrompt={setCopilotPrompt} onAsk={askTrinetra} trinetraStatus={trinetraStatus} />}
           {activeKey === 'threat-intelligence' && <ThreatIntelPage />}
           {activeKey === 'vulnerability-scanner' && <VulnerabilityPage />}
           {activeKey === 'compliance' && <CompliancePage controls={controls} onToggle={toggleControl} />}
@@ -468,6 +919,11 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </main>
       {toast && <div className="toast-note" data-testid="status-action-message"><CircleCheck />{toast}</div>}
+      {streamNotice && (
+        <div className="toast-note" role="alert" data-testid="admin-live-event-notice" style={{ background: 'hsl(0 62% 32%)' }}>
+          <ShieldAlert /> {streamNotice}
+        </div>
+      )}
     </div>
   );
 }
@@ -475,7 +931,13 @@ function Workspace({ onSignOut }: { onSignOut: () => void }) {
 function Sidebar({ activeKey, open, onClose, onSignOut }: { activeKey: string; open: boolean; onClose: () => void; onSignOut: () => void }) {
   return <aside className={`sidebar ${open ? 'open' : ''}`}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 9px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}><div className="brand-mark" /><div><div className="brand-name" style={{ fontSize: 17 }}>TRINETRA AI</div><div className="sidebar-brand-subtitle">SentrixAI Security Intelligence</div></div></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+        <div className="brand-mark" />
+        <div>
+          <div className="brand-name" style={{ fontSize: 15 }}>SENTRIXAI</div>
+          <div className="sidebar-brand-subtitle">SECURE TODAY. SMARTER TOMORROW.</div>
+        </div>
+      </div>
       <button className="button button-quiet mobile-menu" onClick={onClose} aria-label="Close navigation"><X /></button>
     </div>
     <nav style={{ marginTop: 21 }}>{navGroups.map((group) => <div key={group.label}><div className="sidebar-section-label">{group.label}</div>{group.items.map(({ label, href, icon: Icon }) => <Link href={href} key={label} className={`nav-item ${activeKey === (href === '/' ? 'overview' : href.slice(1)) ? 'active' : ''}`} onClick={onClose} data-testid={`link-nav-${label.toLowerCase().replaceAll(' ', '-')}`}><Icon /><span>{label}</span></Link>)}</div>)}</nav>
@@ -483,9 +945,17 @@ function Sidebar({ activeKey, open, onClose, onSignOut }: { activeKey: string; o
   </aside>;
 }
 
-function Overview({ risk, alerts, incidents, pipelineStage, aiMessage, processing, onSimulate }: { risk: RiskSnapshot; alerts: Alert[]; incidents: Incident[]; pipelineStage: number; aiMessage: string; processing: boolean; onSimulate: () => void }) {
+function Overview({ risk, alerts, incidents, pipelineStage, aiMessage, processing, onSimulate, trinetraStatus, riskTrend }: { risk: RiskSnapshot; alerts: Alert[]; incidents: Incident[]; pipelineStage: number; aiMessage: string; processing: boolean; onSimulate: () => void; trinetraStatus?: { status: 'ONLINE' | 'FALLBACK'; mode: 'LOCAL_AI' | 'FALLBACK'; model?: string; reachable: boolean }; riskTrend: RiskTrendPoint[] }) {
   const activeAlerts = alerts.filter((alert) => alert.status !== 'Resolved').length;
-  const chartData = [{ time: 'Current', risk: risk.overallRisk, detections: alerts.length }];
+  const chartData = riskTrend.map((point, index) => ({
+    time: new Date(point.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    risk: point.riskScore,
+    detections: alerts.filter((alert) => {
+      const alertTime = new Date(alert.time).getTime();
+      const pointTime = new Date(point.timestamp).getTime();
+      return !Number.isNaN(alertTime) && !Number.isNaN(pointTime) && alertTime >= pointTime - 3_600_000 && alertTime <= pointTime;
+    }).length,
+  }));
   const signalRows: { label: string; value: number; icon: LucideIcon }[] = [
     { label: 'Device posture', value: risk.deviceSignals, icon: Laptop },
     { label: 'Network reputation', value: risk.ipSignals, icon: Wifi },
@@ -501,7 +971,7 @@ function Overview({ risk, alerts, incidents, pipelineStage, aiMessage, processin
     {pipelineStage >= 0 && <div className="card" style={{ marginTop: 14 }}><CardHeader title="Response pipeline" caption={pipelineStage >= 5 ? 'Simulation complete — evidence preserved' : 'Live simulation in progress'} action={pipelineStage >= 5 ? <Pill label="Contained" tone="mint" /> : <Pill label="Processing" tone="purple" />} /><div className="pipeline"><div className="pipeline-line">{['Signal received', 'Classified', 'Explained', 'Access blocked', 'Audit sealed'].map((step, index) => <div className={`pipeline-step ${pipelineStage > index ? 'done' : pipelineStage === index ? 'current' : ''}`} key={step}><div className="pipeline-dot">{pipelineStage > index ? <Check style={{ width: 14 }} /> : index + 1}</div><span>{step}</span></div>)}</div></div></div>}
     <div className="grid-main">
       <div className="card"><CardHeader title="Risk movement" caption="Last 24 hours / normalized score" action={<span className="eyebrow">live window</span>} /><div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData}><defs><linearGradient id="risk-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="hsl(220 65% 57%)" stopOpacity=".24" /><stop offset="100%" stopColor="hsl(220 65% 57%)" stopOpacity=".02" /></linearGradient></defs><CartesianGrid stroke="hsl(226 28% 90%)" vertical={false} /><XAxis dataKey="time" tick={{ fontSize: 9, fill: 'hsl(222 18% 48%)' }} axisLine={false} tickLine={false} /><YAxis domain={[0, 100]} tick={{ fontSize: 9, fill: 'hsl(222 18% 48%)' }} axisLine={false} tickLine={false} width={28} /><Tooltip contentStyle={{ border: '1px solid hsl(226 28% 88%)', borderRadius: 8, fontSize: 10, boxShadow: 'none' }} /><Area type="monotone" dataKey="risk" stroke="hsl(220 65% 57%)" strokeWidth={2} fill="url(#risk-fill)" /></AreaChart></ResponsiveContainer></div></div>
-        <div className="card ai-card"><CardHeader title="TRINETRA AI perspective" caption="Security intelligence / current context" action={<div className="ai-avatar"><BrainCircuit /><span /></div>} /><div className="ai-state"><span className="ai-online-dot" /> {processing ? 'Processing server context' : 'Fallback mode · monitoring persisted records'}<span className="ai-time">current session</span></div><div className={`ai-copy ${processing ? 'is-processing' : ''}`} data-testid="text-trinetra-explanation">{processing ? <><span className="typing-dots"><i /><i /><i /></span> TRINETRA AI is examining the current evidence chain…</> : aiMessage}</div><div className="ai-context"><strong>Advisory only</strong><span>Recommendations do not automatically execute containment or remediation actions.</span></div><div className="ai-footer"><span>Provider status is reported by the server</span><Link href="/trinetra-ai" style={{ color: 'hsl(263 42% 45%)', textDecoration: 'none', fontWeight: 700 }}>Open copilot <ChevronRight style={{ width: 13, verticalAlign: 'middle' }} /></Link></div></div>
+        <div className="card ai-card"><CardHeader title="TRINETRA AI perspective" caption="Security intelligence / current context" action={<div className="ai-avatar"><BrainCircuit /><span /></div>} /><div className="ai-state"><span className={`ai-online-dot ${trinetraStatus?.status === 'ONLINE' ? 'online' : 'fallback'}`} /> {processing ? 'Processing server context' : trinetraStatus?.status === 'ONLINE' ? `Local AI Online · Local Ollama · ${trinetraStatus.model || 'llama3.2:3b'}` : 'Fallback mode · Rule-based Analysis'}<span className="ai-time">current session</span></div><div className={`ai-copy ${processing ? 'is-processing' : ''}`} data-testid="text-trinetra-explanation">{processing ? <><span className="typing-dots"><i /><i /><i /></span> TRINETRA AI is examining the current evidence chain…</> : aiMessage}</div><div className="ai-context"><strong>Advisory only</strong><span>Recommendations do not automatically execute containment or remediation actions.</span></div><div className="ai-footer"><span>Provider status is reported by the server</span><Link href="/trinetra-ai" style={{ color: 'hsl(263 42% 45%)', textDecoration: 'none', fontWeight: 700 }}>Open copilot <ChevronRight style={{ width: 13, verticalAlign: 'middle' }} /></Link></div></div>
     </div>
     <div className="section-grid">
       <div className="card"><CardHeader title="Priority alerts" caption="Signals requiring a decision" action={<Link href="/alerts" className="button button-quiet" style={{ textDecoration: 'none' }}>View all <ArrowUpRight /></Link>} /><div className="alert-feed">{alerts.slice(0, 3).map((alert) => <div className="feed-row" key={alert.id}><div className="feed-icon"><ShieldAlert /></div><div className="feed-content"><strong>{alert.title}</strong><div className="feed-meta"><Pill label={alert.severity} /><span>{alert.id}</span><span>{alert.time}</span></div></div><ChevronRight style={{ width: 14, color: 'hsl(222 18% 48%)' }} /></div>)}</div></div>
@@ -521,8 +991,15 @@ function ZeroTrust({ risk }: { risk: RiskSnapshot }) {
   return <div><div className="section-grid" style={{ marginTop: 0 }}><div className="card" style={{ padding: 20, display: 'flex', alignItems: 'center', gap: 22 }}><div className="score-ring" style={{ ['--score' as string]: `${risk.trustScore}%` }}><strong>{risk.trustScore}</strong></div><div><div className="eyebrow">Current trust posture</div><h2 style={{ font: "700 21px 'Space Grotesk'", margin: '7px 0' }}>Continuously evaluated</h2><p style={{ margin: 0, color: 'hsl(var(--muted-foreground))', fontSize: 11, lineHeight: 1.6 }}>Identity, device, network, and time signals are evaluated at every meaningful action.</p></div></div><div className="card"><CardHeader title="Policy checks" caption="Values reflect persisted evaluations only" /><div style={{ padding: '0 18px 15px' }}>{checks.map(([label, value]) => <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '12px 0', borderTop: '1px solid hsl(226 28% 92%)', fontSize: 10 }}><span>{label}</span><Pill label={value} /></div>)}</div></div></div><div className="card" style={{ marginTop: 14 }}><CardHeader title="Recent trust decisions" caption="The server has not returned user-level decisions for this view yet" action={<Pill label="No fabricated rows" tone="blue" />} />{rows.length ? <div className="table-wrap"><table className="table"><thead><tr><th>Identity</th><th>Role</th><th>Source IP</th><th>Device posture</th><th>Decision</th></tr></thead><tbody>{rows.map((row) => <tr key={row[0]}><td className="table-primary">{row[0]}</td><td>{row[1]}</td><td className="mono">{row[2]}</td><td><Pill label={row[3]} /></td><td><Pill label={row[4]} /></td></tr>)}</tbody></table></div> : <EmptyState icon={LockKeyhole} title="No trust decisions loaded" detail="Run an authenticated evaluation to populate this view." />}</div></div>;
 }
 
-function ThreatDetection({ risk, alerts, pipelineStage, onSimulate }: { risk: RiskSnapshot; alerts: Alert[]; pipelineStage: number; onSimulate: () => void }) {
-  const chartData = [{ time: 'Current', detections: alerts.length }];
+function ThreatDetection({ risk, alerts, pipelineStage, onSimulate, riskTrend }: { risk: RiskSnapshot; alerts: Alert[]; pipelineStage: number; onSimulate: () => void; riskTrend: RiskTrendPoint[] }) {
+  const chartData = riskTrend.map((point, index) => ({
+    time: new Date(point.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    detections: alerts.filter((alert) => {
+      const alertTime = new Date(alert.time).getTime();
+      const pointTime = new Date(point.timestamp).getTime();
+      return !Number.isNaN(alertTime) && !Number.isNaN(pointTime) && alertTime >= pointTime - 3_600_000 && alertTime <= pointTime;
+    }).length,
+  }));
   const highConfidence = alerts.filter((alert) => alert.severity === 'High' || alert.severity === 'Critical').length;
   return <div><div className="stat-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}><div className="card stat-card"><div className="stat-label">Persisted detections</div><div className="stat-value">{alerts.length}</div><div className="stat-trend"><BellRing style={{ width: 12 }} /> server count</div></div><div className="card stat-card"><div className="stat-label">High severity</div><div className="stat-value">{highConfidence}</div><div className="stat-trend"><CircleCheck style={{ width: 12 }} /> stored alerts</div></div><div className="card stat-card"><div className="stat-label">Model status</div><div className="stat-value" style={{ fontSize: 18 }}>SERVER</div><div className="stat-trend"><Clock3 style={{ width: 12 }} /> model metadata via API</div></div><div className="card stat-card"><div className="stat-label">Risk score</div><div className="stat-value">{risk.overallRisk}</div><div className="stat-trend"><ShieldCheck style={{ width: 12 }} /> Zero Trust decision</div></div></div><div className="grid-main"><div className="card"><CardHeader title="Detection volume" caption="Current persisted classification count" /><div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData}><CartesianGrid stroke="hsl(226 28% 90%)" vertical={false} /><XAxis dataKey="time" tick={{ fontSize: 9 }} axisLine={false} tickLine={false} /><YAxis allowDecimals={false} tick={{ fontSize: 9 }} axisLine={false} tickLine={false} width={23} /><Tooltip contentStyle={{ border: '1px solid hsl(226 28% 88%)', borderRadius: 8, fontSize: 10 }} /><Bar dataKey="detections" fill="hsl(263 56% 65%)" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer></div></div><div className="card"><CardHeader title="Detection layers" caption="No client-side confidence values are fabricated." /><EmptyState icon={Radar} title="Layer details are server-owned" detail="Use the ML admin endpoint for measured metadata and predictions." /></div></div><div className="card" style={{ marginTop: 14 }}><CardHeader title="Controlled simulation" caption="Exercise the complete detection-to-audit path" action={<button className="button button-primary" onClick={onSimulate} disabled={pipelineStage >= 0 && pipelineStage < 5} data-testid="button-detection-simulate"><Activity /> Simulate attack</button>} /><div style={{ padding: '0 18px 17px', fontSize: 11, color: 'hsl(var(--muted-foreground))', lineHeight: 1.6 }}>The server records the controlled event, evaluates risk, runs the persisted model, creates response records, blocks the simulated source, and appends audit evidence.</div></div></div>;
 }
@@ -538,8 +1015,8 @@ function IncidentsPage({ incidents, onStatus }: { incidents: Incident[]; onStatu
   return <div className="card"><CardHeader title="Incident queue" caption={`${incidents.filter((item) => item.status !== 'Resolved').length} active investigations`} action={<Pill label="Response team online" tone="mint" />} /><div className="table-wrap"><table className="table"><thead><tr><th>Incident</th><th>Severity</th><th>State</th><th>Assignee</th><th>Created</th><th>Move state</th></tr></thead><tbody>{incidents.map((incident) => <tr key={incident.id}><td><div className="table-primary">{incident.title}</div><div className="table-secondary">{incident.id} · {incident.explanation}</div></td><td><Pill label={incident.severity} /></td><td><Pill label={incident.status} /></td><td>{incident.assignee}</td><td className="mono">{incident.createdAt}</td><td><div className="action-row">{incident.status === 'Open' && <button className="button button-quiet" onClick={() => onStatus(incident.id, 'Investigating')} data-testid={`button-investigate-${incident.id}`}>Investigate</button>}{incident.status === 'Investigating' && <button className="button button-quiet" onClick={() => onStatus(incident.id, 'Resolved')} data-testid={`button-resolve-incident-${incident.id}`}>Resolve</button>}{incident.status === 'Resolved' && <span className="mono" style={{ color: 'hsl(169 42% 36%)', fontSize: 10 }}>closed</span>}</div></td></tr>)}</tbody></table></div></div>;
 }
 
-function CopilotPage({ message, prompt, processing, onPrompt, onAsk }: { message: string; prompt: string; processing: boolean; onPrompt: (value: string) => void; onAsk: () => void }) {
-  return <div className="section-grid" style={{ marginTop: 0 }}><div className="card ai-card"><CardHeader title="TRINETRA AI / live reasoning" caption="Grounded in persisted server context" action={<Pill label={processing ? 'Processing' : 'Fallback status reported'} tone={processing ? 'purple' : 'mint'} />} /><div className="ai-copy" style={{ minHeight: 175 }}><div className="copilot-message"><div className="ai-avatar large"><BrainCircuit /><span /></div><div><div className="copilot-meta"><strong>TRINETRA AI</strong><span>current session</span></div><div className={processing ? 'is-processing' : ''}>{processing ? <><span className="typing-dots"><i /><i /><i /></span> Reviewing current evidence…</> : message}</div></div></div><div className="ai-context"><strong>Advisory recommendation</strong><span>Any containment or remediation action requires explicit operator authorization.</span></div></div><div className="ai-footer"><span>Provider availability is returned by the API</span><span>No fabricated confidence score</span></div></div><div className="card form-card"><div className="card-title">Ask about this workspace</div><p>Responses use the current persisted security context and identify fallback mode when no provider is configured.</p><label className="input-label" htmlFor="copilot-question">Question</label><textarea className="field" id="copilot-question" data-testid="input-copilot-question" value={prompt} onChange={(event) => onPrompt(event.target.value)} placeholder="Why was this session blocked?" style={{ width: '100%', minHeight: 94, paddingTop: 10, resize: 'vertical' }} /><button className="button button-primary" onClick={onAsk} disabled={processing || !prompt.trim()} data-testid="button-ask-trinetra" style={{ width: '100%', marginTop: 12 }}>{processing ? <><LoaderCircle className="spin" /> Processing context…</> : <><Sparkles /> Ask TRINETRA AI</>}</button><div style={{ marginTop: 17, display: 'flex', gap: 7, flexWrap: 'wrap' }}>{['Explain highest risk', 'What should I contain?', 'Summarize active incidents'].map((promptText) => <button className="button button-quiet" key={promptText} onClick={() => onPrompt(promptText)} disabled={processing}>{promptText}</button>)}</div></div></div>;
+function CopilotPage({ message, prompt, processing, onPrompt, onAsk, trinetraStatus }: { message: string; prompt: string; processing: boolean; onPrompt: (value: string) => void; onAsk: () => void; trinetraStatus?: { status: 'ONLINE' | 'FALLBACK'; mode: 'LOCAL_AI' | 'FALLBACK'; model?: string; reachable: boolean } }) {
+  return <div className="section-grid" style={{ marginTop: 0 }}><div className="card ai-card"><CardHeader title="TRINETRA AI / live reasoning" caption="Grounded in persisted server context" action={<Pill label={processing ? 'Processing' : trinetraStatus?.status === 'ONLINE' ? `Local AI Online (${trinetraStatus.model || 'llama3.2:3b'})` : 'Fallback Mode'} tone={processing ? 'purple' : trinetraStatus?.status === 'ONLINE' ? 'mint' : 'amber'} />} /><div className="ai-copy" style={{ minHeight: 175 }}><div className="copilot-message"><div className="ai-avatar large"><BrainCircuit /><span /></div><div><div className="copilot-meta"><strong>TRINETRA AI</strong><span>current session</span></div><div className={processing ? 'is-processing' : ''}>{processing ? <><span className="typing-dots"><i /><i /><i /></span> Reviewing current evidence…</> : message}</div></div></div><div className="ai-context"><strong>Advisory recommendation</strong><span>Any containment or remediation action requires explicit operator authorization.</span></div></div><div className="ai-footer"><span>Provider availability is returned by the API</span><span>No fabricated confidence score</span></div></div><div className="card form-card"><div className="card-title">Ask about this workspace</div><p>Responses use the current persisted security context and identify fallback mode when no provider is configured.</p><label className="input-label" htmlFor="copilot-question">Question</label><textarea className="field" id="copilot-question" data-testid="input-copilot-question" value={prompt} onChange={(event) => onPrompt(event.target.value)} placeholder="Why was this session blocked?" style={{ width: '100%', minHeight: 94, paddingTop: 10, resize: 'vertical' }} /><button className="button button-primary" onClick={onAsk} disabled={processing || !prompt.trim()} data-testid="button-ask-trinetra" style={{ width: '100%', marginTop: 12 }}>{processing ? <><LoaderCircle className="spin" /> Processing context…</> : <><Sparkles /> Ask TRINETRA AI</>}</button><div style={{ marginTop: 17, display: 'flex', gap: 7, flexWrap: 'wrap' }}>{['Explain highest risk', 'What should I contain?', 'Summarize active incidents'].map((promptText) => <button className="button button-quiet" key={promptText} onClick={() => onPrompt(promptText)} disabled={processing}>{promptText}</button>)}</div></div></div>;
 }
 
 function ThreatIntelPage() {

@@ -1,13 +1,11 @@
-import { and, desc, eq, gte, isNull, ne, or } from "drizzle-orm";
 import type { Request } from "express";
 import {
-  db,
-  loginAuditEventsTable,
-  riskEvaluationsTable,
-  securityAlertsTable,
-  securityBlocksTable,
-  sessionsTable,
-  usersTable,
+  UserModel,
+  SessionModel,
+  LoginAuditEventModel,
+  RiskEvaluationModel,
+  SecurityAlertModel,
+  SecurityBlockModel,
   type User,
 } from "@workspace/db";
 
@@ -79,62 +77,56 @@ export async function evaluateLoginRisk(user: User, request: Request): Promise<R
   const ipAddress = requestIpAddress(request);
   const now = new Date();
   const recentWindow = new Date(now.getTime() - 15 * 60 * 1000);
-  const userOrIp = or(eq(loginAuditEventsTable.userId, user.id), eq(loginAuditEventsTable.ipAddress, ipAddress));
 
-  const [knownDevice, knownIp, failedAttempts, suspiciousActivity, previousRisk, activeUserBlock, activeIpBlock] =
+  const [
+    knownDevice,
+    knownIp,
+    failedAttempts,
+    failedIpAttempts,
+    suspiciousActivity,
+    previousRisk,
+    activeUserBlock,
+    activeIpBlock,
+  ] =
     await Promise.all([
-      db
-        .select({ id: sessionsTable.id })
-        .from(sessionsTable)
-        .where(and(eq(sessionsTable.userId, user.id), eq(sessionsTable.deviceIdentifier, deviceIdentifier)))
-        .limit(1),
-      db
-        .select({ id: sessionsTable.id })
-        .from(sessionsTable)
-        .where(and(eq(sessionsTable.userId, user.id), eq(sessionsTable.ipAddress, ipAddress)))
-        .limit(1),
-      db
-        .select({ id: loginAuditEventsTable.id })
-        .from(loginAuditEventsTable)
-        .where(
-          and(
-            eq(loginAuditEventsTable.eventType, "LOGIN"),
-            eq(loginAuditEventsTable.success, "false"),
-            gte(loginAuditEventsTable.createdAt, recentWindow),
-            userOrIp,
-          ),
-        ),
-      db
-        .select({ id: securityAlertsTable.id })
-        .from(securityAlertsTable)
-        .where(
-          and(
-            ne(securityAlertsTable.status, "Resolved"),
-            or(eq(securityAlertsTable.ip, ipAddress), eq(securityAlertsTable.user, user.email)),
-          ),
-        ),
-      db
-        .select({ riskScore: riskEvaluationsTable.riskScore })
-        .from(riskEvaluationsTable)
-        .where(eq(riskEvaluationsTable.userId, user.id))
-        .orderBy(desc(riskEvaluationsTable.createdAt))
-        .limit(1),
-      db
-        .select({ id: securityBlocksTable.id })
-        .from(securityBlocksTable)
-        .where(and(eq(securityBlocksTable.blockType, "USER"), eq(securityBlocksTable.userId, user.id), isNull(securityBlocksTable.revokedAt)))
-        .limit(1),
-      db
-        .select({ id: securityBlocksTable.id })
-        .from(securityBlocksTable)
-        .where(and(eq(securityBlocksTable.blockType, "IP"), eq(securityBlocksTable.ipAddress, ipAddress), isNull(securityBlocksTable.revokedAt)))
-        .limit(1),
+      SessionModel.findOne({ userId: user.id, deviceIdentifier }).limit(1).lean(),
+      SessionModel.findOne({ userId: user.id, ipAddress }).limit(1).lean(),
+      LoginAuditEventModel.countDocuments({
+        userId: user.id,
+        eventType: "LOGIN",
+        success: "false",
+        createdAt: { $gte: recentWindow },
+      }),
+      LoginAuditEventModel.countDocuments({
+        $or: [{ userId: user.id }, { ipAddress }],
+        eventType: "LOGIN",
+        success: "false",
+        createdAt: { $gte: recentWindow },
+      }),
+      SecurityAlertModel.countDocuments({
+        status: { $ne: "Resolved" },
+        $or: [{ ip: ipAddress }, { user: user.email }],
+      }),
+      RiskEvaluationModel.findOne({ userId: user.id })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .lean(),
+      SecurityBlockModel.findOne({
+        blockType: "USER",
+        userId: user.id,
+        revokedAt: null,
+      }).limit(1).lean(),
+      SecurityBlockModel.findOne({
+        blockType: "IP",
+        ipAddress,
+        revokedAt: null,
+      }).limit(1).lean(),
     ]);
 
   const riskFactors: string[] = [];
   let riskScore = 0;
-  const blockedUser = user.isBlocked || activeUserBlock.length > 0;
-  const blockedIp = activeIpBlock.length > 0;
+  const blockedUser = user.isBlocked || !!activeUserBlock;
+  const blockedIp = !!activeIpBlock;
   const unusualAccessTime = now.getUTCHours() < 6 || now.getUTCHours() >= 22;
 
   if (blockedUser) {
@@ -149,27 +141,29 @@ export async function evaluateLoginRisk(user: User, request: Request): Promise<R
     riskScore += riskConfig.weights.inactiveAccount;
     riskFactors.push("inactive_account");
   }
-  if (knownDevice.length === 0) {
+  if (!knownDevice) {
     riskScore += riskConfig.weights.newDevice;
     riskFactors.push("new_device");
   }
-  if (knownIp.length === 0) {
+  if (!knownIp) {
     riskScore += riskConfig.weights.newIp;
     riskFactors.push("new_ip");
   }
-  if (failedAttempts.length > 0) {
-    riskScore += Math.min(failedAttempts.length, 3) * riskConfig.weights.failedLogin;
-    riskFactors.push(`failed_logins_${failedAttempts.length}`);
+  if (failedAttempts > 0) {
+    riskScore += Math.min(failedAttempts, 3) * riskConfig.weights.failedLogin;
+    riskFactors.push(`failed_logins_${failedAttempts}`);
   }
-  if (suspiciousActivity.length > 0) {
+  if (suspiciousActivity > 0) {
     riskScore += riskConfig.weights.suspiciousActivity;
-    riskFactors.push(`active_alerts_${suspiciousActivity.length}`);
+    riskFactors.push(`active_alerts_${suspiciousActivity}`);
   }
   if (unusualAccessTime) {
     riskScore += riskConfig.weights.unusualAccessTime;
     riskFactors.push("unusual_access_time_utc");
   }
-  if ((previousRisk[0]?.riskScore ?? 0) >= riskConfig.mediumMax) {
+  // @ts-ignore - Migration type resolution issue
+  const previousRiskScore = (previousRisk as any)?.riskScore ?? 0;
+  if (previousRiskScore >= riskConfig.mediumMax) {
     riskScore += riskConfig.weights.priorHighRisk;
     riskFactors.push("prior_elevated_risk");
   }
@@ -194,20 +188,17 @@ export async function persistRiskEvaluation(
   evaluation: RiskEvaluationResult,
   sessionId: number | null,
 ): Promise<RiskEvaluationResult> {
-  const [saved] = await db
-    .insert(riskEvaluationsTable)
-    .values({
-      userId: evaluation.userId,
-      sessionId,
-      deviceIdentifier: evaluation.deviceIdentifier,
-      ipAddress: evaluation.ipAddress,
-      riskScore: evaluation.riskScore,
-      riskLevel: evaluation.riskLevel,
-      accessDecision: evaluation.accessDecision,
-      riskFactors: evaluation.riskFactors,
-      createdAt: evaluation.timestamp,
-    })
-    .returning();
+  const saved = await RiskEvaluationModel.create({
+    userId: evaluation.userId,
+    sessionId,
+    deviceIdentifier: evaluation.deviceIdentifier,
+    ipAddress: evaluation.ipAddress,
+    riskScore: evaluation.riskScore,
+    riskLevel: evaluation.riskLevel,
+    accessDecision: evaluation.accessDecision,
+    riskFactors: evaluation.riskFactors,
+    createdAt: evaluation.timestamp,
+  });
   return {
     ...evaluation,
     sessionId: saved.sessionId,
@@ -237,6 +228,114 @@ export function riskEvaluationResponse(evaluation: {
     riskLevel: evaluation.riskLevel,
     accessDecision: evaluation.accessDecision,
     riskFactors: evaluation.riskFactors,
-    timestamp: evaluation.createdAt.toISOString(),
+    timestamp: evaluation.createdAt?.toISOString() || new Date().toISOString(),
+  };
+}
+
+export async function evaluateResourceAccessRisk(user: User, request: Request, resourceId: string, resourceType: string): Promise<RiskEvaluationResult> {
+  const deviceIdentifier = requestDeviceIdentifier(request);
+  const ipAddress = requestIpAddress(request);
+  const now = new Date();
+  const recentWindow = new Date(now.getTime() - 15 * 60 * 1000);
+
+  const [
+    knownDevice,
+    knownIp,
+    failedAttempts,
+    failedIpAttempts,
+    suspiciousActivity,
+    previousRisk,
+    activeUserBlock,
+    activeIpBlock,
+  ] =
+    await Promise.all([
+      SessionModel.findOne({ userId: user.id, deviceIdentifier }).limit(1).lean(),
+      SessionModel.findOne({ userId: user.id, ipAddress }).limit(1).lean(),
+      LoginAuditEventModel.countDocuments({
+        userId: user.id,
+        eventType: "LOGIN",
+        success: "false",
+        createdAt: { $gte: recentWindow },
+      }),
+      LoginAuditEventModel.countDocuments({
+        $or: [{ userId: user.id }, { ipAddress }],
+        eventType: "LOGIN",
+        success: "false",
+        createdAt: { $gte: recentWindow },
+      }),
+      SecurityAlertModel.countDocuments({
+        status: { $ne: "Resolved" },
+        $or: [{ ip: ipAddress }, { user: user.email }],
+      }),
+      RiskEvaluationModel.findOne({ userId: user.id })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .lean(),
+      SecurityBlockModel.findOne({
+        blockType: "USER",
+        userId: user.id,
+        revokedAt: null,
+      }).limit(1).lean(),
+      SecurityBlockModel.findOne({
+        blockType: "IP",
+        ipAddress,
+        revokedAt: null,
+      }).limit(1).lean(),
+    ]);
+
+  const riskFactors: string[] = [];
+  let riskScore = 0;
+  const blockedUser = user.isBlocked || !!activeUserBlock;
+  const blockedIp = !!activeIpBlock;
+
+  if (blockedUser) {
+    riskScore += riskConfig.weights.blocked;
+    riskFactors.push("account_blocked");
+  }
+  if (blockedIp) {
+    riskScore += riskConfig.weights.blocked;
+    riskFactors.push("ip_blocked");
+  }
+  if (!user.isActive) {
+    riskScore += riskConfig.weights.inactiveAccount;
+    riskFactors.push("inactive_account");
+  }
+  if (!knownDevice) {
+    riskScore += riskConfig.weights.newDevice;
+    riskFactors.push("new_device");
+  }
+  if (!knownIp) {
+    riskScore += riskConfig.weights.newIp;
+    riskFactors.push("new_ip");
+  }
+  if (failedAttempts > 0) {
+    riskScore += Math.min(failedAttempts, 3) * riskConfig.weights.failedLogin;
+    riskFactors.push(`failed_logins_${failedAttempts}`);
+  }
+  if (suspiciousActivity > 0) {
+    riskScore += riskConfig.weights.suspiciousActivity;
+    riskFactors.push(`active_alerts_${suspiciousActivity}`);
+  }
+  // @ts-ignore - Migration type resolution issue
+  const previousRiskScore = (previousRisk as any)?.riskScore ?? 0;
+  if (previousRiskScore >= riskConfig.mediumMax) {
+    riskScore += riskConfig.weights.priorHighRisk;
+    riskFactors.push("prior_elevated_risk");
+  }
+  riskFactors.push(`resource_access_${resourceType}`);
+  riskScore += 10; // Base risk for resource access
+
+  const boundedScore = Math.min(100, Math.max(0, Math.round(riskScore)));
+  const riskLevel = classifyRisk(boundedScore);
+  return {
+    userId: user.id,
+    sessionId: null,
+    deviceIdentifier,
+    ipAddress,
+    riskScore: boundedScore,
+    riskLevel,
+    accessDecision: decisionForRisk(riskLevel),
+    riskFactors,
+    timestamp: now,
   };
 }

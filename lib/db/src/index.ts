@@ -1,16 +1,16 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import pg from "pg";
-import * as schema from "./schema";
+import { connectDb, disconnectDb, getMongoUri, isDbConnected, mongoose } from "./connection";
 
-const { Pool } = pg;
+// Initialize MongoDB connection
+let dbInstance: typeof mongoose | null = null;
 
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    "DATABASE_URL must be set. Did you forget to provision a database?",
-  );
+export async function getDb(): Promise<typeof mongoose> {
+  if (!dbInstance) {
+    dbInstance = await connectDb();
+  }
+  return dbInstance;
 }
 
-export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-export const db = drizzle(pool, { schema });
+export { mongoose, connectDb, disconnectDb, getMongoUri, isDbConnected };
 
-export * from "./schema";
+// Export all Mongoose models
+export * from "./models";

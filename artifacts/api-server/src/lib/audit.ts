@@ -1,5 +1,4 @@
-import { asc, desc } from "drizzle-orm";
-import { auditBlocksTable, db, type AuditBlock } from "@workspace/db";
+import { AuditBlockModel, type AuditBlock } from "@workspace/db";
 import {
   calculateAuditHash,
   deterministicJson,
@@ -24,7 +23,7 @@ function toSafeRecord(row: AuditBlock): AuditRecord {
 }
 
 export async function getAuditChain(): Promise<AuditRecord[]> {
-  const rows = await db.select().from(auditBlocksTable).orderBy(asc(auditBlocksTable.index));
+  const rows = await AuditBlockModel.find().sort({ index: 1 }).lean();
   return rows.map(toSafeRecord);
 }
 
@@ -34,7 +33,7 @@ export async function appendAuditBlock(input: {
   eventData?: Record<string, unknown>;
   createdByUserId?: number | null;
 }): Promise<AuditRecord> {
-  let [latest] = await db.select().from(auditBlocksTable).orderBy(desc(auditBlocksTable.index)).limit(1);
+  let latest = await AuditBlockModel.findOne().sort({ index: -1 }).limit(1).lean();
 
   if (!latest) {
     const genesis: AuditRecord = {
@@ -47,7 +46,7 @@ export async function appendAuditBlock(input: {
       currentHash: "",
     };
     genesis.currentHash = calculateAuditHash(genesis);
-    await db.insert(auditBlocksTable).values({
+    await AuditBlockModel.create({
       index: genesis.index,
       eventType: genesis.eventType,
       actorUserId: null,
@@ -61,7 +60,7 @@ export async function appendAuditBlock(input: {
       verified: true,
       createdByUserId: null,
     });
-    latest = (await db.select().from(auditBlocksTable).orderBy(desc(auditBlocksTable.index)).limit(1))[0];
+    latest = await AuditBlockModel.findOne().sort({ index: -1 }).limit(1).lean();
   }
 
   if (!latest) throw new Error("Unable to initialize audit genesis block.");
@@ -77,7 +76,7 @@ export async function appendAuditBlock(input: {
   };
   record.currentHash = calculateAuditHash(record);
 
-  await db.insert(auditBlocksTable).values({
+  await AuditBlockModel.create({
     index: record.index,
     eventType: record.eventType,
     actorUserId: record.actorUserId,
@@ -96,7 +95,7 @@ export async function appendAuditBlock(input: {
 }
 
 export async function verifyChainIntegrity(): Promise<{ valid: boolean; errors: string[] }> {
-  const rows = await db.select().from(auditBlocksTable).orderBy(asc(auditBlocksTable.index));
+  const rows = await AuditBlockModel.find().sort({ index: 1 }).lean();
   return verifyAuditChain(
     rows.map((row) => ({
       index: row.index,

@@ -1,6 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, eq, gt, isNull } from "drizzle-orm";
-import { db, authTokensTable, sessionsTable, usersTable } from "@workspace/db";
+import { UserModel, SessionModel, AuthTokenModel, LoginAuditEventModel, type User } from "@workspace/db";
 import {
   ForgotPasswordBody,
   ForgotPasswordResponse,
@@ -33,6 +32,18 @@ import {
 import { appendAuditBlock } from "../lib/audit";
 import { evaluateLoginRisk, persistRiskEvaluation } from "../lib/risk";
 import { recordRiskSecurityEvent } from "../lib/security-events";
+import {
+  createLoginSuccessNotification,
+  createLoginFailedNotification,
+  createLoginBlockedNotification,
+} from "../lib/notifications";
+import { approxLocationString } from "../lib/geo";
+import {
+  notifyNewDeviceLogin,
+  notifyLoginBlocked,
+  notifyRepeatedFailedLogins,
+  notifyPasswordChanged,
+} from "../lib/mail-notifier";
 
 const router: IRouter = Router();
 const genericLoginError = "Invalid email or password.";
@@ -57,18 +68,22 @@ router.post("/auth/register", async (request, response): Promise<void> => {
     response.status(400).json({ error: "Passwords do not match." });
     return;
   }
-  const [existing] = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.email, email)).limit(1);
+  const existing = await UserModel.findOne({ email }).limit(1).lean();
   if (existing) {
     response.status(409).json({ error: "Unable to create this account with the provided details." });
     return;
   }
   const passwordHash = await hashPassword(parsed.data.password);
-  const [user] = await db
-    .insert(usersTable)
-    .values({ fullName: parsed.data.fullName.trim(), email, passwordHash, role: "USER", isActive: true, isEmailVerified: !emailProviderConfigured() })
-    .returning();
+  const user = await UserModel.create({
+    fullName: parsed.data.fullName.trim(),
+    email,
+    passwordHash,
+    role: "USER",
+    isActive: true,
+    isEmailVerified: !emailProviderConfigured(),
+  });
   const token = createOpaqueToken();
-  await db.insert(authTokensTable).values({
+  await AuthTokenModel.create({
     userId: user.id,
     kind: "EMAIL_VERIFICATION",
     tokenHash: hashToken(token),
@@ -89,10 +104,30 @@ router.post("/auth/login", async (request, response): Promise<void> => {
     return;
   }
   const email = parsed.data.email.trim().toLowerCase();
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1);
+  const user = await UserModel.findOne({ email }).limit(1).lean();
   if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash)) || !user.isActive) {
     await recordLoginAudit({ userId: user?.id, eventType: "LOGIN", request, success: false, reason: "invalid_credentials" });
     await appendAuditBlock({ eventType: "AUTH_LOGIN_FAILED", actorUserId: user?.id, eventData: { reason: "invalid_credentials" } });
+    if (user) {
+      const ipAddress = request.ip?.trim().slice(0, 120) || "unknown-ip";
+      const approxLocation = approxLocationString(ipAddress);
+      const recentWindow = new Date(Date.now() - 15 * 60 * 1000);
+      const failureCount = await LoginAuditEventModel.countDocuments({
+        userId: user.id,
+        eventType: "LOGIN",
+        success: false,
+        createdAt: { $gte: recentWindow },
+      });
+      await createLoginFailedNotification({
+        userId: user.id,
+        failureCount,
+        approxLocation,
+        reason: "invalid_credentials",
+      });
+      if (failureCount >= 3) {
+        notifyRepeatedFailedLogins({ userId: user.id, failureCount, approxLocation });
+      }
+    }
     response.status(401).json({ error: genericLoginError });
     return;
   }
@@ -114,19 +149,57 @@ router.post("/auth/login", async (request, response): Promise<void> => {
       reason: `${riskEvaluation.riskLevel.toLowerCase()}_${riskEvaluation.riskScore}`,
     });
     await appendAuditBlock({ eventType: "AUTH_LOGIN_RISK_DENIED", actorUserId: user.id, eventData: { riskLevel: riskEvaluation.riskLevel, riskScore: riskEvaluation.riskScore } });
+    const approxLocation = approxLocationString(riskEvaluation.ipAddress);
+    await createLoginBlockedNotification({
+      userId: user.id,
+      approxLocation,
+      riskLevel: riskEvaluation.riskLevel,
+    });
+    notifyLoginBlocked({ userId: user.id, approxLocation, riskLevel: riskEvaluation.riskLevel });
     response.status(403).json({ error: "Sign-in blocked by security policy." });
     return;
   }
-  const [updatedUser] = await db.update(usersTable).set({ lastLoginAt: new Date() }).where(eq(usersTable.id, user.id)).returning();
-  const sessionId = await createSession(response, updatedUser, request, parsed.data.rememberDevice ?? false);
+  const updatedUser = await UserModel.findOneAndUpdate({ id: user.id }, { lastLoginAt: new Date() }, { new: true }).lean();
+  const sessionId = await createSession(response, updatedUser as User, request, parsed.data.rememberDevice ?? false);
   await persistRiskEvaluation(riskEvaluation, sessionId);
   await recordLoginAudit({ userId: user.id, eventType: "LOGIN", request, success: true });
   await appendAuditBlock({ eventType: "AUTH_LOGIN_SUCCEEDED", actorUserId: user.id, createdByUserId: user.id, eventData: { sessionId } });
+
+  // Create login success notification for new device/IP
+  const isNewDevice = riskEvaluation.riskFactors.includes("new_device");
+  const isNewIp = riskEvaluation.riskFactors.includes("new_ip");
+  const approxLocation = approxLocationString(riskEvaluation.ipAddress);
+  await createLoginSuccessNotification({
+    userId: user.id,
+    sessionId,
+    isNewDevice,
+    isNewIp,
+    approxLocation,
+    deviceIdentifier: riskEvaluation.deviceIdentifier,
+    ipAddress: riskEvaluation.ipAddress,
+    riskScore: riskEvaluation.riskScore,
+    riskLevel: riskEvaluation.riskLevel,
+    accessDecision: riskEvaluation.accessDecision,
+    riskFactors: riskEvaluation.riskFactors,
+  });
+  notifyNewDeviceLogin({
+    userId: user.id,
+    isNewDevice,
+    deviceIdentifier: riskEvaluation.deviceIdentifier,
+    ipAddress: riskEvaluation.ipAddress,
+    approxLocation,
+    riskScore: riskEvaluation.riskScore,
+    riskLevel: riskEvaluation.riskLevel,
+    accessDecision: riskEvaluation.accessDecision,
+    riskFactors: riskEvaluation.riskFactors,
+    sessionId,
+  });
+
   response.json(
     LoginResponse.parse({
       authenticated: true,
       emailVerificationRequired: false,
-      user: userResponse(updatedUser),
+      user: userResponse(updatedUser as User),
     }),
   );
 });
@@ -134,7 +207,7 @@ router.post("/auth/login", async (request, response): Promise<void> => {
 router.post("/auth/logout", async (request, response): Promise<void> => {
   const token = request.cookies?.[SESSION_COOKIE];
   if (typeof token === "string") {
-    await db.update(sessionsTable).set({ logoutAt: new Date() }).where(eq(sessionsTable.tokenHash, hashToken(token)));
+    await SessionModel.updateOne({ tokenHash: hashToken(token) }, { logoutAt: new Date() });
   }
   clearSessionCookie(response);
   await appendAuditBlock({ eventType: "AUTH_LOGOUT", eventData: { initiated: true } });
@@ -156,24 +229,18 @@ router.post("/auth/verify-email", async (request, response): Promise<void> => {
     response.status(400).json({ error: "That verification link is invalid or expired." });
     return;
   }
-  const [token] = await db
-    .select()
-    .from(authTokensTable)
-    .where(
-      and(
-        eq(authTokensTable.tokenHash, hashToken(parsed.data.token)),
-        eq(authTokensTable.kind, "EMAIL_VERIFICATION"),
-        isNull(authTokensTable.consumedAt),
-        gt(authTokensTable.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
+  const token = await AuthTokenModel.findOne({
+    tokenHash: hashToken(parsed.data.token),
+    kind: "EMAIL_VERIFICATION",
+    consumedAt: null,
+    expiresAt: { $gt: new Date() },
+  }).limit(1);
   if (!token) {
     response.status(400).json({ error: "That verification link is invalid or expired." });
     return;
   }
-  await db.update(usersTable).set({ isEmailVerified: true }).where(eq(usersTable.id, token.userId));
-  await db.update(authTokensTable).set({ consumedAt: new Date() }).where(eq(authTokensTable.id, token.id));
+  await UserModel.findOneAndUpdate({ id: token.userId }, { isEmailVerified: true });
+  await AuthTokenModel.findOneAndUpdate({ id: token.id }, { consumedAt: new Date() });
   response.json(VerifyEmailResponse.parse({ message: "Email verified. You can now sign in." }));
 });
 
@@ -183,10 +250,10 @@ router.post("/auth/resend-verification", async (request, response): Promise<void
     response.status(400).json({ error: "Enter a valid email address." });
     return;
   }
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.email, parsed.data.email.trim().toLowerCase())).limit(1);
+  const user = await UserModel.findOne({ email: parsed.data.email.trim().toLowerCase() }).limit(1).lean();
   if (user && !user.isEmailVerified) {
     const token = createOpaqueToken();
-    await db.insert(authTokensTable).values({
+    await AuthTokenModel.create({
       userId: user.id,
       kind: "EMAIL_VERIFICATION",
       tokenHash: hashToken(token),
@@ -208,10 +275,10 @@ router.post("/auth/forgot-password", async (request, response): Promise<void> =>
     response.status(400).json({ error: "Enter a valid email address." });
     return;
   }
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.email, parsed.data.email.trim().toLowerCase())).limit(1);
+  const user = await UserModel.findOne({ email: parsed.data.email.trim().toLowerCase() }).limit(1).lean();
   if (user) {
     const token = createOpaqueToken();
-    await db.insert(authTokensTable).values({
+    await AuthTokenModel.create({
       userId: user.id,
       kind: "PASSWORD_RESET",
       tokenHash: hashToken(token),
@@ -233,25 +300,20 @@ router.post("/auth/reset-password", async (request, response): Promise<void> => 
     response.status(400).json({ error: "The password details are invalid or do not match." });
     return;
   }
-  const [token] = await db
-    .select()
-    .from(authTokensTable)
-    .where(
-      and(
-        eq(authTokensTable.tokenHash, hashToken(parsed.data.token)),
-        eq(authTokensTable.kind, "PASSWORD_RESET"),
-        isNull(authTokensTable.consumedAt),
-        gt(authTokensTable.expiresAt, new Date()),
-      ),
-    )
-    .limit(1);
+  const token = await AuthTokenModel.findOne({
+    tokenHash: hashToken(parsed.data.token),
+    kind: "PASSWORD_RESET",
+    consumedAt: null,
+    expiresAt: { $gt: new Date() },
+  }).limit(1);
   if (!token) {
     response.status(400).json({ error: "The password reset link is invalid or expired." });
     return;
   }
-  await db.update(usersTable).set({ passwordHash: await hashPassword(parsed.data.password) }).where(eq(usersTable.id, token.userId));
-  await db.update(authTokensTable).set({ consumedAt: new Date() }).where(eq(authTokensTable.id, token.id));
-  await db.update(sessionsTable).set({ logoutAt: new Date() }).where(eq(sessionsTable.userId, token.userId));
+  await UserModel.findOneAndUpdate({ id: token.userId }, { passwordHash: await hashPassword(parsed.data.password) });
+  await AuthTokenModel.findOneAndUpdate({ id: token.id }, { consumedAt: new Date() });
+  await SessionModel.updateMany({ userId: token.userId }, { logoutAt: new Date() });
+  notifyPasswordChanged({ userId: token.userId });
   response.json(ResetPasswordResponse.parse({ message: "Password reset. You can now sign in." }));
 });
 

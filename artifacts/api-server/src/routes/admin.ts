@@ -1,8 +1,7 @@
 import { Router, type IRouter } from "express";
 import { isIP } from "node:net";
 import { z } from "zod";
-import { desc, eq } from "drizzle-orm";
-import { db, securityAlertsTable, securityBlocksTable, securityIncidentsTable } from "@workspace/db";
+import { SecurityAlertModel, SecurityBlockModel, SecurityIncidentModel } from "@workspace/db";
 import { SimulateAttackResponse } from "@workspace/api-zod";
 import { requireAdmin } from "../lib/auth";
 import { appendAuditBlock, verifyChainIntegrity } from "../lib/audit";
@@ -48,12 +47,12 @@ router.post("/admin/simulate-attack", requireAdmin, async (_request, response): 
     forceAlert: true,
   });
   await blockIp({ ipAddress: simulatedIp, adminUserId: admin.id, reason: "Controlled demonstration event containment" });
-  const [alert] = pipeline.alertId
-    ? await db.select().from(securityAlertsTable).where(eq(securityAlertsTable.id, pipeline.alertId)).limit(1)
-    : [];
-  const [incident] = pipeline.incidentId
-    ? await db.select().from(securityIncidentsTable).where(eq(securityIncidentsTable.id, pipeline.incidentId)).limit(1)
-    : [];
+  const alert = pipeline.alertId
+    ? await SecurityAlertModel.findOne({ id: pipeline.alertId }).limit(1).lean()
+    : null;
+  const incident = pipeline.incidentId
+    ? await SecurityIncidentModel.findOne({ id: pipeline.incidentId }).limit(1).lean()
+    : null;
   if (!alert || !incident) {
     response.status(503).json({ error: "Controlled demonstration pipeline did not create its records." });
     return;
@@ -76,12 +75,12 @@ router.get("/admin/audit/verify", requireAdmin, async (_request, response): Prom
 });
 
 router.get("/admin/alerts", requireAdmin, async (_request, response): Promise<void> => {
-  response.json(await db.select().from(securityAlertsTable).orderBy(desc(securityAlertsTable.createdAt)));
+  response.json(await SecurityAlertModel.find().sort({ createdAt: -1 }).lean());
 });
 
 router.get("/admin/alerts/:id", requireAdmin, async (request, response): Promise<void> => {
   const id = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
-  const [alert] = await db.select().from(securityAlertsTable).where(eq(securityAlertsTable.id, id)).limit(1);
+  const alert = await SecurityAlertModel.findOne({ id }).limit(1).lean();
   if (!alert) {
     response.status(404).json({ error: "Alert not found." });
     return;
@@ -96,15 +95,15 @@ router.patch("/admin/alerts/:id", requireAdmin, async (request, response): Promi
     response.status(400).json({ error: "Invalid alert status." });
     return;
   }
-  const [updated] = await db
-    .update(securityAlertsTable)
-    .set({
+  const updated = await SecurityAlertModel.findOneAndUpdate(
+    { id },
+    {
       status: parsed.data.status as "New" | "Acknowledged" | "Escalated" | "Resolved" | "False Positive",
       assignedAdmin: parsed.data.assignedAdmin ?? response.locals.user?.id,
       resolvedAt: parsed.data.status === "Resolved" || parsed.data.status === "False Positive" ? new Date() : null,
-    })
-    .where(eq(securityAlertsTable.id, id))
-    .returning();
+    },
+    { new: true }
+  ).lean();
   if (!updated) {
     response.status(404).json({ error: "Alert not found." });
     return;
@@ -119,12 +118,12 @@ router.patch("/admin/alerts/:id", requireAdmin, async (request, response): Promi
 });
 
 router.get("/admin/incidents", requireAdmin, async (_request, response): Promise<void> => {
-  response.json(await db.select().from(securityIncidentsTable).orderBy(desc(securityIncidentsTable.detectedAt)));
+  response.json(await SecurityIncidentModel.find().sort({ detectedAt: -1 }).lean());
 });
 
 router.get("/admin/incidents/:id", requireAdmin, async (request, response): Promise<void> => {
   const id = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
-  const [incident] = await db.select().from(securityIncidentsTable).where(eq(securityIncidentsTable.id, id)).limit(1);
+  const incident = await SecurityIncidentModel.findOne({ id }).limit(1).lean();
   if (!incident) {
     response.status(404).json({ error: "Incident not found." });
     return;
@@ -139,15 +138,15 @@ router.patch("/admin/incidents/:id", requireAdmin, async (request, response): Pr
     response.status(400).json({ error: "Invalid incident status." });
     return;
   }
-  const [updated] = await db
-    .update(securityIncidentsTable)
-    .set({
+  const updated = await SecurityIncidentModel.findOneAndUpdate(
+    { id },
+    {
       status: parsed.data.status as "Open" | "Investigating" | "Contained" | "Resolved" | "False Positive",
       assignee: parsed.data.assignedAdmin ? String(parsed.data.assignedAdmin) : response.locals.user?.email ?? "Unassigned",
       resolvedAt: parsed.data.status === "Resolved" || parsed.data.status === "False Positive" ? new Date() : null,
-    })
-    .where(eq(securityIncidentsTable.id, id))
-    .returning();
+    },
+    { new: true }
+  ).lean();
   if (!updated) {
     response.status(404).json({ error: "Incident not found." });
     return;
@@ -186,7 +185,7 @@ router.post("/admin/ips/block", requireAdmin, async (request, response): Promise
 });
 
 router.get("/admin/blocks", requireAdmin, async (_request, response): Promise<void> => {
-  response.json(await db.select().from(securityBlocksTable).orderBy(desc(securityBlocksTable.createdAt)));
+  response.json(await SecurityBlockModel.find().sort({ createdAt: -1 }).lean());
 });
 
 router.get("/admin/ml/metadata", requireAdmin, async (_request, response): Promise<void> => {
