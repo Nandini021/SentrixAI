@@ -43,6 +43,13 @@ export function getOllamaModel(): string {
   return process.env.OLLAMA_MODEL?.trim() || "llama3.2:3b";
 }
 
+function getOllamaHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const apiKey = process.env.OLLAMA_API_KEY?.trim();
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return headers;
+}
+
 /**
  * Pings Ollama endpoint to check availability and list installed models.
  */
@@ -51,7 +58,7 @@ export async function checkOllamaHealth(timeoutMs = 3000): Promise<OllamaHealth>
   try {
     const res = await fetch(`${host}/api/tags`, {
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { Accept: "application/json" },
+      headers: getOllamaHeaders(),
     });
     if (!res.ok) {
       return {
@@ -91,8 +98,8 @@ export async function generateChatCompletion(
     response = await fetch(`${host}/api/chat`, {
       method: "POST",
       headers: {
+        ...getOllamaHeaders(),
         "Content-Type": "application/json",
-        Accept: "application/json",
       },
       body: JSON.stringify({
         model,
