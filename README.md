@@ -33,3 +33,29 @@ pnpm install
 pnpm --filter @workspace/api-server build
 pnpm --filter @workspace/sentrixai build
 ```
+## Project Screenshots
+
+### Home Page
+![Home Page](docs/images/home.png)
+
+### Login Page
+![Login Page](docs/images/login.png)
+
+### Admin Dashboard
+![Admin Dashboard](docs/images/dashboard.png)
+
+### Zero Trust
+![Zero Trust](docs/images/zero-trust.png)
+
+### Signin Activity
+![Signin Activity](docs/images/signin_activity.png)
+
+### Threat Intelligence
+![Threat Intelligence](docs/images/threat-intelligence.png)
+
+### Audit Integrity
+![Audit Integrity](docs/images/audit.png)
+
+### Security Notifications
+![Notifications](docs/images/security-notification.png)
+
